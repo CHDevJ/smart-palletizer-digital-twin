@@ -1,0 +1,9 @@
+{
+  "load_job_id": 42,
+  "pallet": {"length": 110.0, "width": 110.0, "max_height": null},
+  "boxes": [
+    {"box_id": 1015, "w": 40.0, "l": 30.0, "h": 25.0, "weight_kg": 4.0, "handling": []},
+    {"box_id": 1018, "w": 60.0, "l": 40.0, "h": 30.0, "weight_kg": 8.5, "handling": ["NO_TIP"]}
+  ],
+  "modes": ["volume", "balanced", "stable"]
+}

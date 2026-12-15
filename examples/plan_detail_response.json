@@ -1,0 +1,10 @@
+{
+  "planId": 129,
+  "loadJobId": 42,
+  "strategy": "C",
+  "palletTypeId": 1,
+  "placements": [
+    {"seq": 1, "boxId": 1018, "meshCode": "BOX_L_02", "sizeCm": {"x": 40.0, "y": 60.0, "z": 30.0}, "positionCm": {"x": 20.0, "y": 30.0, "z": 0.0}, "yawDeg": 90, "layer": 1},
+    {"seq": 2, "boxId": 1015, "meshCode": "BOX_M_04", "sizeCm": {"x": 40.0, "y": 30.0, "z": 25.0}, "positionCm": {"x": 60.0, "y": 15.0, "z": 0.0}, "yawDeg": 0, "layer": 1}
+  ]
+}

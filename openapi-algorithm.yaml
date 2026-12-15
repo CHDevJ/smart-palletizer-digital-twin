@@ -1,0 +1,183 @@
+openapi: 3.0.3
+info:
+  title: 적재 알고리즘 서버 API (FastAPI, 내부)
+  version: 0.2.0-draft
+  description: |
+    Spring 백엔드만 부르는 내부 API입니다. 웹·언리얼·비전은 직접 부르지 않습니다.
+
+    - 알고리즘(PCT 기반, `third_party/`)을 FastAPI로 감싼 서버입니다. 계산만 하고 DB에는 접근하지 않으며 상태를 들고 있지 않습니다.
+      적재 작업, 대기열(버퍼), 팔레트 상태, 적재안 저장은 모두 Spring이 맡습니다.
+    - 필드 이름은 Python 관례대로 snake_case입니다. 공개 API 형식(camelCase, 상자 바닥 중심 좌표)으로 바꾸는 건 Spring이 합니다.
+    - 길이 단위는 cm, 무게는 kg입니다.
+    - 좌표 원점은 팔레트 왼쪽 앞 아래 모서리(x 가로, y 세로, z 높이)이고, `x, y, z`는 상자의 왼쪽 앞 아래 모서리 좌표입니다.
+    - 회전은 수평만(`rot` 0 또는 1) 합니다.
+    - Spring은 30초 안에 응답이 없거나 에러면 SSE `plan.failed`를 보냅니다.
+
+    Spring이 공개 API로 바꾸는 규칙
+
+    | 알고리즘 서버 | 공개 API (Spring) |
+    |---|---|
+    | `mode` volume / balanced / stable | `strategy` A / B / C |
+    | `order` | `seq` |
+    | `box_id` | `boxId` |
+    | `x, y, z` + `w, l, h` (모서리) | `positionCm` = (x + w/2, y + l/2, z) (바닥 중심) |
+    | `w, l, h` | `sizeCm` = {x: w, y: l, z: h} |
+    | `rot` 0 / 1 | `yawDeg` 0 / 90 |
+    | `metrics.fill` (0~1) | `fillRatePct` = fill × 100 |
+    | `metrics.height` | `stackHeightCm` |
+    | `metrics.support_min`, `com_offset` | `stabilityScore` (계산식 미정, docs/decisions.md) |
+    | `pallet_full` | `palletFull`. true면 팔레트 교체 요청 |
+servers:
+  - url: http://localhost:8000
+tags:
+  - name: plan
+    description: 적재안 계산
+  - name: system
+    description: 서버 상태
+paths:
+  /plan:
+    post:
+      tags: [plan]
+      summary: 적재 작업 하나의 적재안 계산 (모드별 1개씩)
+      description: |
+        빈 팔레트 한 장에 `boxes`를 모두 올리는 계획을 `modes`마다 하나씩 만들어 바로 돌려줍니다.
+        일부 상자를 못 놓으면 에러 대신 `unplaced_box_ids`에 넣고, 하나도 못 놓으면 422입니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanRequest' }
+            example:
+              load_job_id: 42
+              pallet: { length: 110.0, width: 110.0, max_height: null }
+              boxes:
+                - { box_id: 1015, w: 40.0, l: 30.0, h: 25.0, weight_kg: 4.0, handling: [] }
+                - { box_id: 1018, w: 60.0, l: 40.0, h: 30.0, weight_kg: 8.5, handling: [NO_TIP] }
+              modes: [volume, balanced, stable]
+      responses:
+        '200':
+          description: 모드별 적재안
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanResponse' }
+        '400':
+          description: "`VALIDATION_ERROR` 입력 형식 오류"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "`PLAN_INFEASIBLE` 어떤 상자도 팔레트에 놓을 수 없음"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: "`MODEL_NOT_READY` 모델을 아직 불러오는 중"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /health:
+    get:
+      tags: [system]
+      summary: 서버가 떠 있는지, 모델을 불러왔는지 확인
+      responses:
+        '200':
+          description: 정상
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, model_loaded]
+                properties:
+                  status: { type: string, enum: [UP], example: UP }
+                  model_loaded: { type: boolean, example: true }
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      description: 공개 API와 같은 에러 형식. FastAPI 기본 검증 오류(422 detail 배열)는 400 VALIDATION_ERROR로 바꿔 돌려준다
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: PLAN_INFEASIBLE }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+    PlanMode:
+      type: string
+      enum: [volume, balanced, stable]
+      description: volume 적재량 최대(A), balanced 균형(B), stable 안정성 최대(C)
+    Handling:
+      type: string
+      enum: [NO_TIP, FRAGILE]
+      description: NO_TIP 눕힘 금지, FRAGILE 깨짐 주의(위에 무거운 상자 금지). 지금은 모든 상자가 수평 회전만 하므로 NO_TIP은 계산에 영향이 없음
+    Pallet:
+      type: object
+      required: [length, width]
+      properties:
+        length: { type: number, description: x 방향 cm, example: 110.0 }
+        width: { type: number, description: y 방향 cm, example: 110.0 }
+        max_height: { type: number, nullable: true, description: 적재 높이 한계 cm. 정해지기 전까지 null(알고리즘 기본값 사용) }
+    BoxIn:
+      type: object
+      required: [box_id, w, l, h]
+      properties:
+        box_id: { type: integer, description: Spring의 boxId }
+        w: { type: number, exclusiveMinimum: true, minimum: 0, description: 비전 실측 가로 cm }
+        l: { type: number, exclusiveMinimum: true, minimum: 0, description: 비전 실측 세로 cm }
+        h: { type: number, exclusiveMinimum: true, minimum: 0, description: 비전 실측 높이 cm }
+        weight_kg: { type: number, nullable: true, description: QR 정보의 무게 }
+        handling: { type: array, items: { $ref: '#/components/schemas/Handling' }, default: [] }
+    PlanRequest:
+      type: object
+      required: [load_job_id, pallet, boxes]
+      properties:
+        load_job_id: { type: integer, description: 로그·추적용. 알고리즘 서버는 저장하지 않음 }
+        pallet: { $ref: '#/components/schemas/Pallet' }
+        boxes: { type: array, minItems: 1, items: { $ref: '#/components/schemas/BoxIn' } }
+        modes:
+          type: array
+          items: { $ref: '#/components/schemas/PlanMode' }
+          default: [volume, balanced, stable]
+          description: 생략하면 3종 모두
+    Placement:
+      type: object
+      description: 상자 하나의 놓는 위치. x, y, z는 상자의 왼쪽 앞 아래 모서리 좌표
+      required: [order, box_id, x, y, z, w, l, h, rot]
+      properties:
+        order: { type: integer, minimum: 1, description: 쌓는 순서 (1부터) }
+        box_id: { type: integer }
+        x: { type: number, minimum: 0, description: cm }
+        y: { type: number, minimum: 0, description: cm }
+        z: { type: number, minimum: 0, description: cm }
+        w: { type: number, description: 회전을 반영한 x축 방향 길이 cm }
+        l: { type: number, description: 회전을 반영한 y축 방향 길이 cm }
+        h: { type: number, description: z축 방향 길이 cm }
+        rot:
+          type: integer
+          enum: [0, 1]
+          description: 0은 상자 w가 x축 방향, 1은 수평으로 90도 돌려 상자 l이 x축 방향
+    Metrics:
+      type: object
+      required: [fill, height, support_min, com_offset]
+      properties:
+        fill: { type: number, minimum: 0, maximum: 1, description: "적재율. 놓인 상자 부피 합 ÷ (팔레트 가로 × 세로 × height)" }
+        height: { type: number, minimum: 0, description: 최고 높이 cm }
+        support_min: { type: number, minimum: 0, maximum: 1, description: 상자별 바닥 지지율 중 가장 낮은 값 }
+        com_offset: { type: number, minimum: 0, maximum: 1, description: "전체 무게중심이 팔레트 중심에서 벗어난 비율 (분모는 docs/decisions.md에서 결정)" }
+    Plan:
+      type: object
+      required: [mode, placements, unplaced_box_ids, metrics, pallet_full]
+      properties:
+        mode: { $ref: '#/components/schemas/PlanMode' }
+        placements: { type: array, items: { $ref: '#/components/schemas/Placement' } }
+        unplaced_box_ids: { type: array, items: { type: integer }, description: 놓지 못한 상자 }
+        metrics: { $ref: '#/components/schemas/Metrics' }
+        pallet_full: { type: boolean, description: 이 계획 끝에서 더 놓을 자리가 없으면 true }
+    PlanResponse:
+      type: object
+      required: [load_job_id, plans]
+      properties:
+        load_job_id: { type: integer, example: 42 }
+        plans: { type: array, items: { $ref: '#/components/schemas/Plan' } }

@@ -18,3 +18,8 @@
   - RoboBPP 리더보드(평가 3단계 × 데이터 3종 = 9칸)에서 PCT가 5칸 1위
 - `third_party/`에 서브모듈 추가: 공식 PCT(`5e7b423`), RoboBPP(`84eda5c`)
 - 팀 저장소(DT-Project) `` 폴더로 이동 (Jira DT-14)
+- API 명세 통합 (0.2.0-draft)
+  - Spring + 알고리즘 서버(FastAPI) 두 서버 구조로 정리. `openapi.yaml`은 Spring 공개 API(REST 20개 + SSE), `openapi-algorithm.yaml`은 알고리즘 서버 내부 API
+  - 단위를 mm에서 cm로, 공개 API 필드를 camelCase로 변경. 알고리즘 서버는 기존 Plan 형식(snake_case) 유지
+  - QR 정보(`/shipments`)와 비전 측정(`/boxes/measurements`)을 나눔. 회의 결정(QR 내용, 도착지 A~D, 팔레트 110×110cm) 반영
+  - 언리얼 WebSocket 메시지 형식을 `docs/websocket-unreal.md`로 분리
