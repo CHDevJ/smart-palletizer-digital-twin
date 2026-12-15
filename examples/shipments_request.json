@@ -1,0 +1,6 @@
+{
+  "items": [
+    {"trackingNo": "202612150007", "destinationCode": "A", "nominalCm": {"w": 42.0, "d": 28.0, "h": 16.0}, "weightKg": 3.2, "handling": ["FRAGILE"], "contents": "의류"},
+    {"trackingNo": "202612150008", "destinationCode": "C", "nominalCm": {"w": 60.0, "d": 40.0, "h": 30.0}, "weightKg": 8.5, "handling": ["NO_TIP"], "contents": "식품"}
+  ]
+}
