@@ -1,0 +1,21 @@
+# Claude 도구 세션 상태 (개인 기록)
+.omc/
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# 학습 결과물, 대용량 모델 (따로 공유)
+logs/
+runs/
+checkpoints/
+*.pt
+*.pth
+
+# OS
+.DS_Store
+Thumbs.db

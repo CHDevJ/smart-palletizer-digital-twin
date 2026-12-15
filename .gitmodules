@@ -1,0 +1,6 @@
+[submodule "third_party/Online-3D-BPP-PCT"]
+	path = third_party/Online-3D-BPP-PCT
+	url = https://github.com/alexfrom0815/Online-3D-BPP-PCT.git
+[submodule "third_party/RoboBPP"]
+	path = third_party/RoboBPP
+	url = https://github.com/zhoufeng9/RoboBPP.git

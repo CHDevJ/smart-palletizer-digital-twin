@@ -1,0 +1,328 @@
+openapi: 3.0.3
+info:
+  title: 팔레트 적재 DT 백엔드 API
+  version: 0.1.1-draft
+  description: |
+    초안입니다. 비전 PC, 언리얼, 웹 화면이 사용하는 알고리즘 백엔드 API.
+    길이 단위 mm, 무게 kg. 좌표 원점은 팔레트 왼쪽 앞 아래 모서리 (x: 가로, y: 세로, z: 높이).
+    언리얼 실시간 알림(WebSocket)은 OpenAPI 범위 밖이며 방식이 정해지면 별도로 적는다 (docs/decisions.md #4).
+servers:
+  - url: http://localhost:8000
+tags:
+  - name: boxes
+    description: 비전 PC가 측정한 박스
+  - name: plans
+    description: 적재 계획 (안정 / 균형 / 적재량)
+  - name: pallets
+    description: 도착지별 팔레트 상태
+  - name: system
+    description: 서버 상태
+paths:
+  /boxes:
+    post:
+      tags: [boxes]
+      summary: 측정한 박스 등록
+      description: 비전 PC가 박스 하나를 측정할 때마다 호출한다. 도착지별 대기열 맨 뒤에 들어간다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BoxCreate' }
+            example: { waybill: "300000000012", dest: "A", w: 420, l: 280, h: 160, weight: 3.2, handling: "normal" }
+      responses:
+        '201':
+          description: 등록됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Box' }
+        '409':
+          description: 같은 운송장 번호가 이미 등록됨 (비전 PC 재전송 등)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /boxes/queue:
+    get:
+      tags: [boxes]
+      summary: 도착지별 박스 대기열 조회
+      description: 아직 팔레트에 확정되지 않은 박스를 등록 순서대로 돌려준다. dest를 생략하면 전체 도착지.
+      parameters:
+        - { name: dest, in: query, required: false, schema: { $ref: '#/components/schemas/Dest' } }
+      responses:
+        '200':
+          description: 대기열 (등록 순)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Box' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /plans:
+    post:
+      tags: [plans]
+      summary: 적재 계획 생성
+      description: |
+        지정한 도착지의 현재 열린 팔레트와 대기열 앞 lookahead개를 기준으로 계획을 만든다.
+        대기열에 lookahead개보다 적게 있으면 있는 만큼만 쓴다.
+        mode를 생략하면 안정 / 균형 / 적재량 3종을 모두 만들고, 지정하면 1개짜리 배열을 돌려준다.
+        팔레트가 도중에 차면 placements가 lookahead개보다 적을 수 있고 pallet_full이 true가 된다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanCreate' }
+            example: { dest: "A", lookahead: 10 }
+      responses:
+        '201':
+          description: 생성된 계획 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Plan' }
+        '409':
+          description: 대기열에 박스가 없음
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /plans/{plan_id}:
+    get:
+      tags: [plans]
+      summary: 계획 하나 조회
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 계획
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+        '404':
+          description: 없는 계획
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /pallets/{dest}:
+    get:
+      tags: [pallets]
+      summary: 팔레트 상태 조회
+      description: 해당 도착지의 현재 열린 팔레트와 지금까지 확정된 배치를 돌려준다.
+      parameters:
+        - { name: dest, in: path, required: true, schema: { $ref: '#/components/schemas/Dest' } }
+      responses:
+        '200':
+          description: 팔레트 상태
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pallet' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /pallets/{dest}/select:
+    post:
+      tags: [pallets]
+      summary: 사용자가 고른 계획 확정
+      description: |
+        웹에서 계획을 고르면 호출한다. 언리얼은 확정된 계획대로 적재를 시연한다.
+        확정하면 계획의 placements가 팔레트에 추가되고, 해당 박스들은 대기열에서 빠진다.
+        같은 시점에 만든 다른 계획은 더 이상 쓸 수 없다 (팔레트 상태가 바뀌었으므로).
+        pallet_full이 true인 계획을 확정하면 팔레트를 마감하고 새 팔레트를 연다.
+      parameters:
+        - { name: dest, in: path, required: true, schema: { $ref: '#/components/schemas/Dest' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id]
+              properties:
+                plan_id: { type: string, example: "A-stable-0001" }
+      responses:
+        '200':
+          description: 확정 후 팔레트 상태
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pallet' }
+        '404':
+          description: 없는 계획
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: 계획의 도착지가 경로의 dest와 다르거나, 계획을 만든 뒤 팔레트 상태가 바뀌어 더 이상 쓸 수 없는 계획
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /pallets/{dest}/close:
+    post:
+      tags: [pallets]
+      summary: 팔레트 마감 (더 놓을 자리가 없을 때)
+      description: |
+        현재 열린 팔레트를 마감하고 KPI를 확정한 뒤, 같은 도착지의 새 팔레트를 연다.
+        놓을 자리가 없으면 서버가 내부에서 자동으로 마감하므로, 이 API는 운영자가 직접 마감할 때 쓴다.
+        대기열에 남은 박스는 새 팔레트 대기열로 그대로 이어진다.
+      parameters:
+        - { name: dest, in: path, required: true, schema: { $ref: '#/components/schemas/Dest' } }
+      responses:
+        '200':
+          description: 마감한 팔레트와 새로 연 팔레트
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [closed, opened]
+                properties:
+                  closed: { $ref: '#/components/schemas/Pallet' }
+                  opened: { $ref: '#/components/schemas/Pallet' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /health:
+    get:
+      tags: [system]
+      summary: 서버 상태 확인
+      responses:
+        '200':
+          description: 정상
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, example: ok }
+components:
+  responses:
+    ValidationError:
+      description: 값이 잘못됨 (크기 0 이하, 알 수 없는 도착지 등). FastAPI 기본 검증 오류 형식.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HTTPValidationError' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string, description: 사람이 읽는 오류 설명, example: "대기열에 박스가 없습니다" }
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            required: [loc, msg, type]
+            properties:
+              loc: { type: array, items: { oneOf: [ { type: string }, { type: integer } ] } }
+              msg: { type: string }
+              type: { type: string }
+    Dest:
+      type: string
+      enum: [A, B, C, D]
+      description: 도착지 코드 (시연 기준 4곳)
+    Handling:
+      type: string
+      enum: [normal, no_lay, fragile]
+      default: normal
+      description: 취급 구분. no_lay는 눕힘 금지(수평 회전만), fragile은 깨짐 주의(위에 무거운 박스 금지)
+    PlanMode:
+      type: string
+      enum: [stable, balanced, volume]
+      description: stable 안정 우선, balanced 균형, volume 적재량 우선
+    BoxCreate:
+      type: object
+      required: [waybill, dest, w, l, h]
+      properties:
+        waybill: { type: string, description: "운송장 번호 (시연용 가상 번호). 중복 불가", example: "300000000012" }
+        dest: { $ref: '#/components/schemas/Dest' }
+        w: { type: integer, minimum: 1, description: 가로 mm }
+        l: { type: integer, minimum: 1, description: 세로 mm }
+        h: { type: integer, minimum: 1, description: 높이 mm }
+        weight: { type: number, minimum: 0, exclusiveMinimum: true, description: 무게 kg (선택) }
+        handling: { $ref: '#/components/schemas/Handling' }
+    Box:
+      allOf:
+        - $ref: '#/components/schemas/BoxCreate'
+        - type: object
+          required: [box_id, created_at]
+          properties:
+            box_id: { type: integer, example: 12 }
+            created_at: { type: string, format: date-time }
+    PlanCreate:
+      type: object
+      required: [dest]
+      properties:
+        dest: { $ref: '#/components/schemas/Dest' }
+        lookahead: { type: integer, default: 10, minimum: 1, maximum: 20, description: 미리 보는 박스 수 }
+        mode:
+          allOf:
+            - $ref: '#/components/schemas/PlanMode'
+          description: 생략하면 3종 모두 생성
+    Placement:
+      type: object
+      description: 박스 하나의 놓는 위치. x, y, z는 박스의 왼쪽 앞 아래 모서리 좌표.
+      required: [order, box_id, x, y, z, w, l, h, rot]
+      properties:
+        order: { type: integer, minimum: 1, description: 쌓는 순서 (1부터) }
+        box_id: { type: integer }
+        x: { type: integer, minimum: 0, description: mm }
+        y: { type: integer, minimum: 0, description: mm }
+        z: { type: integer, minimum: 0, description: mm }
+        w: { type: integer, minimum: 1, description: 회전을 반영한 x축 방향 길이 mm }
+        l: { type: integer, minimum: 1, description: 회전을 반영한 y축 방향 길이 mm }
+        h: { type: integer, minimum: 1, description: z축 방향 길이 mm }
+        rot:
+          type: integer
+          enum: [0, 1]
+          description: 0은 박스 w가 x축 방향, 1은 수평으로 90도 돌려 박스 l이 x축 방향
+    Metrics:
+      type: object
+      required: [fill, height, support_min, com_offset]
+      properties:
+        fill: { type: number, minimum: 0, maximum: 1, description: 적재율 (박스 부피 합 / 팔레트 부피) }
+        height: { type: integer, minimum: 0, description: 현재 최고 높이 mm }
+        support_min: { type: number, minimum: 0, maximum: 1, description: 가장 낮은 지지율 }
+        com_offset: { type: number, minimum: 0, maximum: 1, description: "전체 무게중심이 팔레트 중심에서 벗어난 비율 (분모 정의는 docs/decisions.md #10)" }
+    Plan:
+      type: object
+      required: [plan_id, dest, pallet_no, mode, placements, metrics, pallet_full]
+      properties:
+        plan_id: { type: string, example: "A-stable-0001" }
+        dest: { $ref: '#/components/schemas/Dest' }
+        pallet_no: { type: integer, minimum: 1, description: 이 계획이 대상으로 하는 팔레트 번호 }
+        mode: { $ref: '#/components/schemas/PlanMode' }
+        placements:
+          type: array
+          description: 이 계획으로 새로 놓는 박스만. 이미 확정된 박스는 Pallet.placements에 있다.
+          items: { $ref: '#/components/schemas/Placement' }
+        metrics: { $ref: '#/components/schemas/Metrics' }
+        pallet_full: { type: boolean, description: 이 계획 끝에서 더 놓을 자리가 없으면 true }
+    PalletSize:
+      type: object
+      description: "팔레트 크기 mm (값은 docs/decisions.md #8에서 결정)"
+      required: [w, l, h_limit]
+      properties:
+        w: { type: integer, minimum: 1, description: 가로 mm }
+        l: { type: integer, minimum: 1, description: 세로 mm }
+        h_limit: { type: integer, minimum: 1, description: 적재 높이 한계 mm }
+    Pallet:
+      type: object
+      required: [dest, pallet_no, state, size, placements, selected_plan_id, metrics]
+      properties:
+        dest: { $ref: '#/components/schemas/Dest' }
+        pallet_no: { type: integer, minimum: 1, description: 같은 도착지에서 몇 번째 팔레트인지 (1부터) }
+        state:
+          type: string
+          enum: [open, closed]
+        size: { $ref: '#/components/schemas/PalletSize' }
+        placements:
+          type: array
+          description: 지금까지 확정된 배치 전체 (order는 팔레트 기준 누적 순서)
+          items: { $ref: '#/components/schemas/Placement' }
+        selected_plan_id: { type: string, nullable: true, description: 가장 최근에 확정한 계획 }
+        metrics: { $ref: '#/components/schemas/Metrics' }
