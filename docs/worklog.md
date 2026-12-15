@@ -23,3 +23,7 @@
   - 단위를 mm에서 cm로, 공개 API 필드를 camelCase로 변경. 알고리즘 서버는 기존 Plan 형식(snake_case) 유지
   - QR 정보(`/shipments`)와 비전 측정(`/boxes/measurements`)을 나눔. 회의 결정(QR 내용, 도착지 A~D, 팔레트 110×110cm) 반영
   - 언리얼 WebSocket 메시지 형식을 `docs/websocket-unreal.md`로 분리
+- 알고리즘 서버 휴리스틱 버전 구현 (Jira DT-15, `src/algorithm/`)
+  - `POST /plan`, `GET /health`, 에러 형식(400/422/503)을 `openapi-algorithm.yaml` 그대로 구현
+  - PCT 연결 전까지 모서리 후보 + 중력 낙하 휴리스틱으로 실제 좌표와 지표 계산. 모드별로 상자 순서·최소 지지율·위치 기준을 다르게 함
+  - 임시 값: `max_height` null이면 180cm, `com_offset` 분모는 팔레트 대각선의 절반
