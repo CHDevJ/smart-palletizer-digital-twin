@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
-client = TestClient(app)
+client = TestClient(app)  # not used as context manager: lifespan (PCT loading) does not run
 
 PALLET = {"length": 110.0, "width": 110.0, "max_height": None}
 
@@ -52,7 +52,7 @@ def _assert_valid(plan, pallet, boxes):
 def test_health():
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "UP", "model_loaded": True}
+    assert r.json() == {"status": "UP", "model_loaded": False}  # no lifespan -> heuristic only
 
 
 def test_example_request_returns_three_modes():
@@ -151,11 +151,11 @@ def test_validation_error_is_400(payload):
 
 
 def test_model_not_ready_503():
-    app.state.model_loaded = False
+    app.state.pct_status = "loading"
     try:
         r = client.post("/plan", json={"load_job_id": 1, "pallet": PALLET, "boxes": _boxes(1)})
         assert r.status_code == 503
         assert r.json()["error"]["code"] == "MODEL_NOT_READY"
         assert client.get("/health").json()["model_loaded"] is False
     finally:
-        app.state.model_loaded = True
+        app.state.pct_status = "unavailable"

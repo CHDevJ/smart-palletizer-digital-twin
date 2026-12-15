@@ -2,20 +2,49 @@
 from __future__ import annotations
 
 import logging
+import os
+import threading
+import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from .packer import pack
+from .pct_planner import PctPlanner
+from .planner import make_plans
 from .schemas import ErrorResponse, Health, PlanRequest, PlanResponse
 
 log = logging.getLogger("algorithm")
 
-app = FastAPI(title="적재 알고리즘 서버 API (FastAPI, 내부)", version="0.2.0-draft")
+# PCT model status: "loading" -> "ready", or "unavailable" (heuristic only).
+STATUS_LOADING, STATUS_READY, STATUS_UNAVAILABLE = "loading", "ready", "unavailable"
 
-# Heuristic packer needs no model. Becomes False while the PCT model loads.
-app.state.model_loaded = True
+
+def _load_pct(app: FastAPI) -> None:
+    planner = PctPlanner()
+    try:
+        planner.load()
+    except Exception:  # missing torch, submodule or model file
+        log.exception("PCT model could not be loaded; serving heuristic plans only")
+        app.state.pct, app.state.pct_status = None, STATUS_UNAVAILABLE
+        return
+    app.state.pct, app.state.pct_status = planner, STATUS_READY
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # ALGO_PLANNER=heuristic skips PCT entirely (e.g. machines without torch).
+    if os.getenv("ALGO_PLANNER", "pct").lower() != "heuristic":
+        app.state.pct_status = STATUS_LOADING
+        threading.Thread(target=_load_pct, args=(app,), daemon=True).start()
+    yield
+
+
+app = FastAPI(title="적재 알고리즘 서버 API (FastAPI, 내부)", version="0.2.0-draft", lifespan=lifespan)
+app.state.pct = None
+app.state.pct_status = STATUS_UNAVAILABLE
 
 
 class ApiError(Exception):
@@ -47,7 +76,7 @@ async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResp
 
 @app.get("/health", response_model=Health, tags=["system"])
 def health() -> Health:
-    return Health(model_loaded=bool(app.state.model_loaded))
+    return Health(model_loaded=app.state.pct_status == STATUS_READY)
 
 
 @app.post(
@@ -57,10 +86,11 @@ def health() -> Health:
     responses={400: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
 )
 def plan(req: PlanRequest) -> PlanResponse:
-    if not app.state.model_loaded:
+    if app.state.pct_status == STATUS_LOADING:
         raise ApiError(503, "MODEL_NOT_READY", "모델을 불러오는 중입니다.")
 
-    plans = [pack(req.boxes, req.pallet, mode) for mode in req.modes]
+    t0 = time.perf_counter()
+    plans, sources = make_plans(req.boxes, req.pallet, req.modes, pct=app.state.pct, seed=req.load_job_id)
     if all(not p.placements for p in plans):
         raise ApiError(
             422,
@@ -70,9 +100,11 @@ def plan(req: PlanRequest) -> PlanResponse:
         )
 
     log.info(
-        "load_job_id=%s boxes=%d %s",
+        "load_job_id=%s boxes=%d %.2fs %s",
         req.load_job_id,
         len(req.boxes),
-        " ".join(f"{p.mode.value}:fill={p.metrics.fill},unplaced={len(p.unplaced_box_ids)}" for p in plans),
+        time.perf_counter() - t0,
+        " ".join(f"{p.mode.value}:{sources[p.mode]}:fill={p.metrics.fill},unplaced={len(p.unplaced_box_ids)}"
+                 for p in plans),
     )
     return PlanResponse(load_job_id=req.load_job_id, plans=plans)

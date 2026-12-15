@@ -4,15 +4,13 @@
 | # | 항목 | 현재 초안 | 확인할 사람 |
 |---|---|---|---|
 | 3 | 박스 높이 측정, 허용 오차와 OK·REMEASURE·REJECT 판정 기준 | 비전이 판정해서 보냄. 오차 값은 검사대 실측 뒤 확정 | 비전 담당 |
-| 7 | 사전학습 모델 설정 | 후보: RoboBPP `test/model/pct/`의 6개 (데이터 time_series/occupancy/flat_long × 기본/pybullet). 공식 PCT 모델은 10x10x10 격자용(Google Drive) | 최혁 |
 | 8 | 팔레트 높이, 박스 5종 크기 | 가로·세로 110×110cm만 확정. 높이(`max_height`)는 정해질 때까지 null | 팀 전체 |
 | 10 | `com_offset` 분모, `stabilityScore`(0~100) 계산식 | 미정 (예: 중심 거리 / 팔레트 대각선의 절반) | 최혁 |
 | 11 | `handling: NO_TIP`의 의미 | 지금은 모든 박스가 수평 회전만 하므로 계산에 영향 없음. 6방향 회전을 허용할 때만 의미가 생김 | 최혁 |
-| 13 | cm 크기를 PCT 격자로 바꾸는 방식 | 미정 (격자 한 칸 = 11cm, 올림 등) | 최혁 |
 | 14 | 박스 사이 여유 값 | 미정 | 최혁 |
 | 15 | `reason` 코드 목록, QR 문자열 형식(순서·구분자) | 초안 `MULTIPLE_BOXES`, `QR_UNREADABLE`, `SIZE_MISMATCH`, `DEFECT` | 비전 담당 |
 | 16 | 언리얼 쪽 세부 (보낼 범위, 거부 상자 표시, 쌓는 순서, 미리보기 단위, 팔레트 교체 시점, 배속) | `docs/websocket-unreal.md` 초안 기준 | 언리얼 담당 |
-| 17 | 모드별 휴리스틱 기준 (PCT 연결 전 임시) | 상자 순서: volume 부피 큰 순, balanced √(무게×부피) 큰 순, stable 무거운 순→바닥 넓은 순. 최소 지지율 0.6 / 0.8 / 0.95. 위치: volume 윗면 낮은 곳→왼쪽 앞, balanced 윗면 낮은 곳→중심 가까운 곳, stable 바닥 낮은 곳→중심 가까운 곳. 숫자는 근거 없는 임시값 (`src/algorithm/app/packer.py`) | 최혁 |
+| 17 | 모드별 선택 기준 (임시) | 후보(휴리스틱 3개 + PCT 순서 32개) 중 FRAGILE 위반 제외 → 놓은 상자 수 → 모드 점수. volume: fill − 0.001×height, balanced: fill + 0.5×support_min − 0.5×com_offset, stable: support_min − com_offset + 0.2×fill. 휴리스틱 자체 기준(상자 순서, 최소 지지율 0.6/0.8/0.95, 위치)도 임시값. 가중치는 근거 없음 (`src/algorithm/app/planner.py`, `packer.py`) | 최혁 |
 | 18 | `FRAGILE` 처리 | 모든 모드에서 뒤로 미루고, 그보다 무거운 상자를 바로 위에 올리지 않음 (바로 아래 상자만 검사) | 팀 전체 |
 | 19 | 임시 기본값 | `max_height` null이면 180cm, `com_offset` 분모는 팔레트 대각선의 절반(#10), 무게 없으면 1000cm³당 1kg | 최혁 |
 
@@ -29,8 +27,11 @@
 - 언리얼은 WebSocket, 웹은 REST + SSE. OPC UA는 언리얼 안에서만.
 - 알고리즘은 PCT 기반 ToP를 기본으로 한다. 안 되면 PCT + 앞의 N개 순서 탐색으로 대체한다.
   - 2026-12-15 확인: ToP 논문(arXiv 2504.04421, IJRR) 코드는 공개되지 않았다. 같은 연구실의 JPack `PCT-full`에 MCTS 옵션만 있고 구현은 없다. 그래서 대체안(PCT + 순서 탐색)으로 간다.
+- 2026-12-15 사전학습 모델: RoboBPP `PCT-occupancy.pt` (실제 택배 데이터, 1칸 = 1cm, 수평 회전 2방향 + 안정성 검사). 상자 10개 × 20세트 실험에서 PCT + 순서 탐색이 세 모드 모두 휴리스틱보다 나음 (`src/algorithm/README.md` 측정 결과). PCT를 순서 탐색 없이 한 번만 쓰면 휴리스틱보다 나빴음.
+- 2026-12-15 cm → PCT 격자: 1칸 = 1cm, 크기는 올림. 상자 사이에 1cm 미만 틈이 생길 수 있음.
 - 팔레트에 놓을 자리가 없으면 알고리즘이 `pallet_full: true`와 `unplaced_box_ids`를 돌려주고, Spring이 팔레트 교체를 요청한다.
 
 ## 알고 있어야 할 제약
-- PCT 저장소의 사전학습 모델은 격자 10x10x10, 박스 변 1~5 정수 기준이다. 실제 cm 크기는 격자로 환산(올림)해야 한다.
+- 공식 PCT 저장소의 사전학습 모델은 격자 10x10x10, 박스 변 1~5 정수 기준이라 쓰지 않는다. RoboBPP 모델은 1cm 격자라 cm 크기를 그대로(올림) 넣는다.
+- PCT 모델은 한 팔레트에 상자 80개까지만 본다. 넘으면 휴리스틱만 쓴다.
 - 저장소 기본 설정(setting 2)은 6방향 회전이고 안정성 검사를 하지 않는다. 안정성 검사는 setting 1, 3에서만 동작한다.

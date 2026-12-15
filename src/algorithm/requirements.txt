@@ -1,3 +1,7 @@
 fastapi>=0.110,<1.0
 uvicorn[standard]>=0.29
 pydantic>=2.6,<3
+numpy>=1.24
+# PCT model. Without torch the server still runs, heuristic only.
+# CPU build is enough: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.0
