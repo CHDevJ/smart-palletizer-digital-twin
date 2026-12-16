@@ -25,7 +25,7 @@ info:
     | `rot` 0 / 1 | `yawDeg` 0 / 90 |
     | `metrics.fill` (0~1) | `fillRatePct` = fill × 100 |
     | `metrics.height` | `stackHeightCm` |
-    | `metrics.support_min`, `com_offset` | `stabilityScore` (계산식 미정, docs/decisions.md) |
+    | `metrics.stability_score` (0~100) | `stabilityScore` (그대로 전달) |
     | `pallet_full` | `palletFull`. true면 팔레트 교체 요청 |
 servers:
   - url: http://localhost:8000
@@ -143,7 +143,7 @@ components:
           description: 생략하면 3종 모두
     Placement:
       type: object
-      description: 상자 하나의 놓는 위치. x, y, z는 상자의 왼쪽 앞 아래 모서리 좌표
+      description: 상자 하나의 놓는 위치. x, y, z는 상자의 왼쪽 앞 아래 모서리 좌표. 옆 상자와는 수평으로 1cm 이상 떨어져 있음(팔레트 가장자리에는 붙을 수 있음, docs/decisions.md #14)
       required: [order, box_id, x, y, z, w, l, h, rot]
       properties:
         order: { type: integer, minimum: 1, description: 쌓는 순서 (1부터) }
@@ -160,12 +160,13 @@ components:
           description: 0은 상자 w가 x축 방향, 1은 수평으로 90도 돌려 상자 l이 x축 방향
     Metrics:
       type: object
-      required: [fill, height, support_min, com_offset]
+      required: [fill, height, support_min, com_offset, stability_score]
       properties:
         fill: { type: number, minimum: 0, maximum: 1, description: "적재율. 놓인 상자 부피 합 ÷ (팔레트 가로 × 세로 × height)" }
         height: { type: number, minimum: 0, description: 최고 높이 cm }
         support_min: { type: number, minimum: 0, maximum: 1, description: 상자별 바닥 지지율 중 가장 낮은 값 }
-        com_offset: { type: number, minimum: 0, maximum: 1, description: "전체 무게중심이 팔레트 중심에서 벗어난 비율 (분모는 docs/decisions.md에서 결정)" }
+        com_offset: { type: number, minimum: 0, maximum: 1, description: "전체 무게중심과 팔레트 중심의 수평 거리 ÷ 팔레트 대각선의 절반 (docs/decisions.md #10 초안)" }
+        stability_score: { type: integer, minimum: 0, maximum: 100, description: "안정성 점수. round(100 × (0.6 × support_min + 0.4 × max(0, 1 − 2 × com_offset))) (docs/decisions.md #10 초안)" }
     Plan:
       type: object
       required: [mode, placements, unplaced_box_ids, metrics, pallet_full]

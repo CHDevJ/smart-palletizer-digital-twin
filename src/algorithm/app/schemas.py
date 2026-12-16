@@ -74,6 +74,7 @@ class Metrics(BaseModel):
     height: float
     support_min: float
     com_offset: float
+    stability_score: int = Field(ge=0, le=100, description="0..100, from support_min and com_offset")
 
 
 class Plan(BaseModel):

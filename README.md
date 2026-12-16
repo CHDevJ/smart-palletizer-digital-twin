@@ -22,7 +22,7 @@
 | `schemas/` | JSON 스키마 (작성 예정. 지금은 두 OpenAPI 파일의 components가 정본) |
 | `examples/` | 요청/응답 예시 JSON |
 | `src/` | 서버 코드 (Spring 예정) |
-| `src/algorithm/` | 알고리즘 서버 (FastAPI). 지금은 PCT 연결 전 휴리스틱. 실행 방법은 그 폴더 README |
+| `src/algorithm/` | 알고리즘 서버 (FastAPI). PCT 사전학습 모델 + 순서 탐색, 휴리스틱 대체. 실행 방법은 그 폴더 README |
 | `third_party/` | 외부 알고리즘 저장소 (git 서브모듈, 아래 참고) |
 
 ## 외부 알고리즘 (third_party)

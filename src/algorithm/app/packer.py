@@ -1,18 +1,19 @@
-"""Heuristic pallet packer used until the PCT model is wired in (DT-15).
+"""Layouts, metrics, and the heuristic packer.
 
-Places boxes one by one at candidate corner positions with gravity (a box
-drops onto whatever is below it). Each mode uses a different box order,
-minimum support ratio and position score. Only horizontal rotation
-(rot 0/1) is allowed, as agreed in docs/decisions.md.
+A *layout* is one complete way to put a job's boxes on a pallet. Layouts
+come from the heuristic below and from PCT (pct_planner.py). planner.py
+pools them and picks the best layout for each mode.
 
 Coordinates: origin at the pallet's left-front-bottom corner, x along
 pallet length, y along pallet width, z up. A placement's x, y, z is the
-box's own left-front-bottom corner. Units are cm and kg.
+box's own left-front-bottom corner. Units are cm and kg. Only horizontal
+rotation (rot 0/1) is allowed, as agreed in docs/decisions.md.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .schemas import BoxIn, Handling, Metrics, Pallet, Placement, Plan, PlanMode
@@ -23,21 +24,170 @@ EPS = 1e-6
 DEFAULT_MAX_HEIGHT_CM = 180.0
 
 
+# Horizontal clearance between neighbouring boxes, for the gripper and for
+# measurement error (decisions.md #14, draft 1 cm). Boxes may still touch
+# the pallet edges, and boxes stack directly on top of each other.
+DEFAULT_BOX_GAP_CM = 1.0
+
+
+def box_gap() -> float:
+    return max(0.0, float(os.getenv("BOX_GAP_CM", DEFAULT_BOX_GAP_CM)))
+
+
+def max_height(pallet: Pallet) -> float:
+    return pallet.max_height or DEFAULT_MAX_HEIGHT_CM
+
+
+def weight(b: BoxIn) -> float:
+    # Weight unknown -> treat density as uniform (1 kg per 1000 cm^3).
+    return b.weight_kg if b.weight_kg is not None else b.w * b.l * b.h / 1000.0
+
+
+@dataclass
+class Placed:
+    """One placed box.
+
+    x..h is the footprint used for collision checks: the real size plus the
+    box gap on the far x/y sides, and for PCT also rounded up to its 1 cm
+    grid. out_w/l/h keep the real (rotated) size that is reported to Spring
+    and used for the metrics.
+    """
+
+    box: BoxIn
+    x: float
+    y: float
+    z: float
+    w: float
+    l: float
+    h: float
+    rot: int
+    out_w: float = 0.0
+    out_l: float = 0.0
+    out_h: float = 0.0
+
+    def __post_init__(self):
+        self.out_w = self.out_w or self.w
+        self.out_l = self.out_l or self.l
+        self.out_h = self.out_h or self.h
+
+    @property
+    def top(self) -> float:
+        return self.z + self.h
+
+
+@dataclass
+class Layout:
+    source: str  # e.g. "heuristic:stable", "pct:order-3"
+    placed: List[Placed]
+    unplaced: List[int] = field(default_factory=list)
+
+
+def _overlap_1d(a0, a1, b0, b1) -> float:
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def footprint_overlap(x, y, w, l, o: Placed) -> float:
+    return _overlap_1d(x, x + w, o.x, o.x + o.w) * _overlap_1d(y, y + l, o.y, o.y + o.l)
+
+
+def boxes_below(p: Placed, placed: Sequence[Placed]) -> List[Placed]:
+    """Boxes whose top touches p's bottom inside p's footprint."""
+    if p.z < EPS:
+        return []
+    return [o for o in placed if o is not p and abs(o.top - p.z) < EPS
+            and footprint_overlap(p.x, p.y, p.w, p.l, o) > EPS]
+
+
+def support_ratio(x, y, w, l, z, below: Sequence[Placed]) -> float:
+    if z < EPS:
+        return 1.0
+    area = sum(footprint_overlap(x, y, w, l, o) for o in below)
+    return min(1.0, area / (w * l))
+
+
+def real_support_ratio(p: Placed, below: Sequence[Placed]) -> float:
+    """Support ratio using real box sizes (footprints include the gap)."""
+    if p.z < EPS:
+        return 1.0
+    area = sum(_overlap_1d(p.x, p.x + p.out_w, o.x, o.x + o.out_w) * _overlap_1d(p.y, p.y + p.out_l, o.y, o.y + o.out_l)
+               for o in below)
+    return min(1.0, area / (p.out_w * p.out_l))
+
+
+def stability_score(support_min: float, com_offset: float) -> int:
+    """0..100 stability score shown on the web (decisions.md #10, draft).
+
+    60 % from support_min, 40 % from how centered the weight is. com_offset
+    0 gives the full 40, 0.5 or more (about 39 cm off-center on a 110x110
+    pallet) gives 0.
+    """
+    centered = max(0.0, 1.0 - 2.0 * com_offset)
+    return int(round(100 * (0.6 * support_min + 0.4 * centered)))
+
+
+def fragile_ok(box: BoxIn, below: Sequence[Placed]) -> bool:
+    # FRAGILE: nothing heavier than the fragile box may sit directly on it.
+    return all(not (Handling.FRAGILE in o.box.handling and weight(box) > weight(o.box) + EPS) for o in below)
+
+
+def fragile_violations(placed: Sequence[Placed]) -> int:
+    return sum(0 if fragile_ok(p.box, boxes_below(p, placed)) else 1 for p in placed)
+
+
+def metrics(placed: Sequence[Placed], pallet: Pallet) -> Metrics:
+    if not placed:
+        return Metrics(fill=0.0, height=0.0, support_min=0.0, com_offset=0.0, stability_score=0)
+    height = max(p.z + p.out_h for p in placed)
+    vol = sum(p.out_w * p.out_l * p.out_h for p in placed)
+    fill = vol / (pallet.length * pallet.width * height)
+
+    total_w = sum(weight(p.box) for p in placed)
+    if total_w > EPS:
+        cx = sum(weight(p.box) * (p.x + p.out_w / 2) for p in placed) / total_w
+        cy = sum(weight(p.box) * (p.y + p.out_l / 2) for p in placed) / total_w
+    else:
+        cx, cy = pallet.length / 2, pallet.width / 2
+    # Denominator: half the pallet diagonal (decisions.md #10 draft).
+    half_diag = math.hypot(pallet.length, pallet.width) / 2
+    com = math.hypot(cx - pallet.length / 2, cy - pallet.width / 2) / half_diag
+    support = round(min(real_support_ratio(p, boxes_below(p, placed)) for p in placed), 4)
+    com = round(min(1.0, com), 4)
+
+    return Metrics(
+        fill=round(min(1.0, fill), 4),
+        height=round(height, 1),
+        support_min=support,
+        com_offset=com,
+        stability_score=stability_score(support, com),
+    )
+
+
+def to_plan(mode: PlanMode, layout: Layout, pallet: Pallet) -> Plan:
+    placements = [
+        Placement(order=i, box_id=p.box.box_id, x=round(p.x, 1), y=round(p.y, 1), z=round(p.z, 1),
+                  w=round(p.out_w, 1), l=round(p.out_l, 1), h=round(p.out_h, 1), rot=p.rot)
+        for i, p in enumerate(layout.placed, start=1)
+    ]
+    return Plan(mode=mode, placements=placements, unplaced_box_ids=list(layout.unplaced),
+                metrics=metrics(layout.placed, pallet), pallet_full=bool(layout.unplaced))
+
+
+# ---------------------------------------------------------------- heuristic
+
 @dataclass(frozen=True)
-class ModeConfig:
+class HeuristicConfig:
     min_support: float
     order_key: Callable[[BoxIn], tuple]
     # Lower score wins. Args: x, y, z, w, l, h, pallet
     score: Callable[[float, float, float, float, float, float, Pallet], tuple]
 
 
+# If no spot meets min_support, retry with these lower limits before giving up.
+SUPPORT_FALLBACK = (0.8, 0.6)
+
+
 def _volume(b: BoxIn) -> float:
     return b.w * b.l * b.h
-
-
-def _weight(b: BoxIn) -> float:
-    # Weight unknown -> treat density as uniform (1 kg per 1000 cm^3).
-    return b.weight_kg if b.weight_kg is not None else _volume(b) / 1000.0
 
 
 def _center_dist(x, y, w, l, p: Pallet) -> float:
@@ -49,98 +199,58 @@ def _fragile_last(b: BoxIn) -> int:
     return 1 if Handling.FRAGILE in b.handling else 0
 
 
-MODES: Dict[PlanMode, ModeConfig] = {
+HEURISTICS: Dict[PlanMode, HeuristicConfig] = {
     # A: big boxes first, fill bottom-left-low, accept partial support.
-    PlanMode.volume: ModeConfig(
+    PlanMode.volume: HeuristicConfig(
         min_support=0.6,
         order_key=lambda b: (_fragile_last(b), -_volume(b), -b.h),
         score=lambda x, y, z, w, l, h, p: (round(z + h, 3), round(x + y, 3)),
     ),
     # B: heavy-ish and big first, prefer low and near the center.
-    PlanMode.balanced: ModeConfig(
+    PlanMode.balanced: HeuristicConfig(
         min_support=0.8,
-        order_key=lambda b: (_fragile_last(b), -(_weight(b) * _volume(b)) ** 0.5),
-        score=lambda x, y, z, w, l, h, p: (
-            round(z + h, 3),
-            round(_center_dist(x, y, w, l, p), 3),
-        ),
+        order_key=lambda b: (_fragile_last(b), -(weight(b) * _volume(b)) ** 0.5),
+        score=lambda x, y, z, w, l, h, p: (round(z + h, 3), round(_center_dist(x, y, w, l, p), 3)),
     ),
     # C: heaviest and widest first, full support, keep weight centered.
-    PlanMode.stable: ModeConfig(
+    PlanMode.stable: HeuristicConfig(
         min_support=0.95,
-        order_key=lambda b: (_fragile_last(b), -_weight(b), -(b.w * b.l)),
-        score=lambda x, y, z, w, l, h, p: (
-            round(z, 3),
-            round(_center_dist(x, y, w, l, p), 3),
-            round(h, 3),
-        ),
+        order_key=lambda b: (_fragile_last(b), -weight(b), -(b.w * b.l)),
+        score=lambda x, y, z, w, l, h, p: (round(z, 3), round(_center_dist(x, y, w, l, p), 3), round(h, 3)),
     ),
 }
 
 
-@dataclass
-class _Placed:
-    box: BoxIn
-    x: float
-    y: float
-    z: float
-    w: float
-    l: float
-    h: float
-    rot: int
-    support: float
-
-    @property
-    def top(self) -> float:
-        return self.z + self.h
-
-
-def _overlap_1d(a0, a1, b0, b1) -> float:
-    return max(0.0, min(a1, b1) - max(a0, b0))
-
-
-def _footprint_overlap(x, y, w, l, o: _Placed) -> float:
-    return _overlap_1d(x, x + w, o.x, o.x + o.w) * _overlap_1d(y, y + l, o.y, o.y + o.l)
-
-
-def _drop(x, y, w, l, placed: Sequence[_Placed]) -> Tuple[float, List[_Placed]]:
+def _drop(x, y, w, l, placed: Sequence[Placed]) -> Tuple[float, List[Placed]]:
     """Return resting z for a footprint and the boxes it rests on."""
-    under = [o for o in placed if _footprint_overlap(x, y, w, l, o) > EPS]
+    under = [o for o in placed if footprint_overlap(x, y, w, l, o) > EPS]
     if not under:
         return 0.0, []
     z = max(o.top for o in under)
     return z, [o for o in under if abs(o.top - z) < EPS]
 
 
-def _support_ratio(x, y, w, l, z, below: Sequence[_Placed]) -> float:
-    if z < EPS:
-        return 1.0
-    area = sum(_footprint_overlap(x, y, w, l, o) for o in below)
-    return min(1.0, area / (w * l))
+def _candidates(placed: Sequence[Placed], w: float, l: float, pallet: Pallet) -> Tuple[List[float], List[float]]:
+    # Corners of placed boxes, plus spots that line a box's far edge up with
+    # a placed box or the pallet edge (needed for full support on top).
+    xs = {0.0, pallet.length - w}
+    ys = {0.0, pallet.width - l}
+    for o in placed:
+        xs |= {o.x, o.x + o.w, o.x + o.w - w}
+        ys |= {o.y, o.y + o.l, o.y + o.l - l}
+    return sorted(round(v, 6) for v in xs if v > -EPS), sorted(round(v, 6) for v in ys if v > -EPS)
 
 
-def _fragile_ok(box: BoxIn, below: Sequence[_Placed]) -> bool:
-    # FRAGILE: nothing heavier than the fragile box may sit on it.
-    for o in below:
-        if Handling.FRAGILE in o.box.handling and _weight(box) > _weight(o.box) + EPS:
-            return False
-    return True
-
-
-def _candidates(placed: Sequence[_Placed]) -> Tuple[List[float], List[float]]:
-    xs = {0.0} | {round(o.x + o.w, 6) for o in placed} | {o.x for o in placed}
-    ys = {0.0} | {round(o.y + o.l, 6) for o in placed} | {o.y for o in placed}
-    return sorted(xs), sorted(ys)
-
-
-def _best_position(
-    box: BoxIn, placed: Sequence[_Placed], pallet: Pallet, max_h: float, cfg: ModeConfig
-) -> Optional[_Placed]:
-    xs, ys = _candidates(placed)
-    best: Optional[Tuple[tuple, _Placed]] = None
-    for rot, (w, l) in ((0, (box.w, box.l)), (1, (box.l, box.w))):
+def _best_position(box: BoxIn, placed: Sequence[Placed], pallet: Pallet, cfg: HeuristicConfig,
+                   min_support: float, gap: float) -> Optional[Placed]:
+    """`pallet` is already grown by `gap`; footprints get the same gap added."""
+    max_h = max_height(pallet)
+    best: Optional[Tuple[tuple, Placed]] = None
+    for rot, (rw, rl) in ((0, (box.w, box.l)), (1, (box.l, box.w))):
         if rot == 1 and abs(box.w - box.l) < EPS:
             continue
+        w, l = rw + gap, rl + gap
+        xs, ys = _candidates(placed, w, l, pallet)
         for x in xs:
             if x + w > pallet.length + EPS:
                 continue
@@ -150,72 +260,34 @@ def _best_position(
                 z, below = _drop(x, y, w, l, placed)
                 if z + box.h > max_h + EPS:
                     continue
-                support = _support_ratio(x, y, w, l, z, below)
-                if support < cfg.min_support - EPS:
+                if support_ratio(x, y, w, l, z, below) < min_support - EPS:
                     continue
-                if not _fragile_ok(box, below):
+                if not fragile_ok(box, below):
                     continue
                 key = cfg.score(x, y, z, w, l, box.h, pallet) + (rot,)
                 if best is None or key < best[0]:
-                    best = (key, _Placed(box, x, y, z, w, l, box.h, rot, support))
+                    best = (key, Placed(box, x, y, z, w, l, box.h, rot, rw, rl, box.h))
     return best[1] if best else None
 
 
-def _metrics(placed: Sequence[_Placed], pallet: Pallet) -> Metrics:
-    if not placed:
-        return Metrics(fill=0.0, height=0.0, support_min=0.0, com_offset=0.0)
-    height = max(o.top for o in placed)
-    vol = sum(o.w * o.l * o.h for o in placed)
-    fill = vol / (pallet.length * pallet.width * height)
-
-    total_w = sum(_weight(o.box) for o in placed)
-    if total_w > EPS:
-        cx = sum(_weight(o.box) * (o.x + o.w / 2) for o in placed) / total_w
-        cy = sum(_weight(o.box) * (o.y + o.l / 2) for o in placed) / total_w
-    else:
-        cx, cy = pallet.length / 2, pallet.width / 2
-    # Denominator: half the pallet diagonal (decisions.md #10 draft).
-    half_diag = math.hypot(pallet.length, pallet.width) / 2
-    com = math.hypot(cx - pallet.length / 2, cy - pallet.width / 2) / half_diag
-
-    return Metrics(
-        fill=round(min(1.0, fill), 4),
-        height=round(height, 1),
-        support_min=round(min(o.support for o in placed), 4),
-        com_offset=round(min(1.0, com), 4),
-    )
-
-
-def pack(boxes: Sequence[BoxIn], pallet: Pallet, mode: PlanMode) -> Plan:
-    cfg = MODES[mode]
-    max_h = pallet.max_height or DEFAULT_MAX_HEIGHT_CM
-    placed: List[_Placed] = []
+def heuristic_layout(boxes: Sequence[BoxIn], pallet: Pallet, mode: PlanMode,
+                     gap: Optional[float] = None) -> Layout:
+    cfg = HEURISTICS[mode]
+    gap = box_gap() if gap is None else gap
+    # Growing the pallet by the gap lets the last box in a row sit flush
+    # against the far pallet edge while keeping `gap` between boxes.
+    grown = Pallet(length=pallet.length + gap, width=pallet.width + gap, max_height=max_height(pallet))
+    limits = [cfg.min_support] + [s for s in SUPPORT_FALLBACK if s < cfg.min_support]
+    placed: List[Placed] = []
     unplaced: List[int] = []
     for box in sorted(boxes, key=cfg.order_key):
-        spot = _best_position(box, placed, pallet, max_h, cfg)
+        spot = None
+        for limit in limits:
+            spot = _best_position(box, placed, grown, cfg, limit, gap)
+            if spot:
+                break
         if spot is None:
             unplaced.append(box.box_id)
         else:
             placed.append(spot)
-
-    placements = [
-        Placement(
-            order=i,
-            box_id=o.box.box_id,
-            x=round(o.x, 1),
-            y=round(o.y, 1),
-            z=round(o.z, 1),
-            w=round(o.w, 1),
-            l=round(o.l, 1),
-            h=round(o.h, 1),
-            rot=o.rot,
-        )
-        for i, o in enumerate(placed, start=1)
-    ]
-    return Plan(
-        mode=mode,
-        placements=placements,
-        unplaced_box_ids=unplaced,
-        metrics=_metrics(placed, pallet),
-        pallet_full=bool(unplaced),
-    )
+    return Layout(f"heuristic:{mode.value}", placed, unplaced)
