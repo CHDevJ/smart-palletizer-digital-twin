@@ -58,12 +58,50 @@ public class LoadJob {
     @JoinColumn(name = "confirmed_plan_id")
     private Plan confirmedPlan;
 
-    public LoadJob(Destination destination, LoadJobCreatedBy createdBy) {
+    /**
+     * Incremented on every plan request. A planning run only saves its result
+     * if this number is unchanged, so a stale run cannot overwrite a newer one.
+     */
+    @Column(name = "plan_request_no", nullable = false)
+    private int planRequestNo;
+
+    @Column(name = "plan_error_code", length = 30)
+    private String planErrorCode;
+
+    public LoadJob(Destination destination, PalletType palletType, LoadJobCreatedBy createdBy) {
         this.destination = destination;
-        this.palletType = destination.getPalletType();
+        this.palletType = palletType;
         this.createdBy = createdBy;
         this.status = LoadJobStatus.PLANNING;
         this.createdAt = OffsetDateTime.now();
+    }
+
+    public LoadJob(Destination destination, LoadJobCreatedBy createdBy) {
+        this(destination, destination.getPalletType(), createdBy);
+    }
+
+    public boolean isConfirmedOrLater() {
+        return switch (status) {
+            case CONFIRMED, EXECUTING, COMPLETED, FAILED, CANCELLED -> true;
+            case PLANNING, PLANNED, PLAN_FAILED -> false;
+        };
+    }
+
+    /** Starts a new planning round and returns its number. */
+    public int startPlanning() {
+        this.status = LoadJobStatus.PLANNING;
+        this.planErrorCode = null;
+        return ++this.planRequestNo;
+    }
+
+    public void planSucceeded() {
+        this.status = LoadJobStatus.PLANNED;
+        this.planErrorCode = null;
+    }
+
+    public void planFailed(String errorCode) {
+        this.status = LoadJobStatus.PLAN_FAILED;
+        this.planErrorCode = errorCode;
     }
 
     public void changeStatus(LoadJobStatus status) {
