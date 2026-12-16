@@ -92,7 +92,7 @@ Python 3.10, PyTorch 2.14(CPU)에서 확인했습니다. 서버가 뜨면 PCT �
 - `FRAGILE`: 그보다 무거운 상자를 바로 위에 올리지 않습니다(바로 아래 상자만 검사). 휴리스틱은 FRAGILE 상자를 뒤로 미룹니다.
 - `NO_TIP`은 수평 회전만 하므로 계산에 영향이 없습니다 (decisions.md #11).
 - `weight_kg`가 없으면 부피로 무게를 대신합니다(1000cm³당 1kg).
-- `max_height`가 null이면 **180cm**를 씁니다 (decisions.md #8이 정해지면 바꿈).
+- `max_height`가 null이면 **135cm**를 씁니다. 전체 150cm(팔레트 포함) − 팔레트 15cm(표준 T11 가정, decisions.md #8). 아래 측정 결과는 180cm 기준으로 잰 것입니다.
 - 놓지 못한 상자는 `unplaced_box_ids`에 넣고, 하나라도 있으면 `pallet_full: true`입니다.
 
 ### 지표

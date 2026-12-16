@@ -49,7 +49,7 @@ paths:
             schema: { $ref: '#/components/schemas/PlanRequest' }
             example:
               load_job_id: 42
-              pallet: { length: 110.0, width: 110.0, max_height: null }
+              pallet: { length: 110.0, width: 110.0, max_height: 135.0 }
               boxes:
                 - { box_id: 1015, w: 40.0, l: 30.0, h: 25.0, weight_kg: 4.0, handling: [] }
                 - { box_id: 1018, w: 60.0, l: 40.0, h: 30.0, weight_kg: 8.5, handling: [NO_TIP] }
@@ -118,7 +118,7 @@ components:
       properties:
         length: { type: number, description: x 방향 cm, example: 110.0 }
         width: { type: number, description: y 방향 cm, example: 110.0 }
-        max_height: { type: number, nullable: true, description: 적재 높이 한계 cm. 정해지기 전까지 null(알고리즘 기본값 사용) }
+        max_height: { type: number, nullable: true, description: "적재 높이 한계 cm(팔레트 제외). null이면 기본값 135cm(전체 150cm − 팔레트 15cm 가정)" }
     BoxIn:
       type: object
       required: [box_id, w, l, h]
