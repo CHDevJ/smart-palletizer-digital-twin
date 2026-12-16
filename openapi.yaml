@@ -770,7 +770,7 @@ components:
         placedCount: { type: integer, example: 10 }
         unplacedBoxIds: { type: array, items: { type: integer } }
         fillRatePct: { type: number, description: "놓인 상자 부피 합 ÷ (팔레트 가로 × 세로 × stackHeightCm) × 100", example: 75.0 }
-        stabilityScore: { type: integer, minimum: 0, maximum: 100, description: "0~100. support_min·com_offset로 계산(계산식 미정)", example: 83 }
+        stabilityScore: { type: integer, minimum: 0, maximum: 100, description: "0~100. 알고리즘 서버 metrics.stability_score를 그대로 씀 (계산식은 openapi-algorithm.yaml, docs/decisions.md #10 초안)", example: 83 }
         estimatedDurationSec: { type: integer, nullable: true, description: 상자별 로봇 이동 거리 ÷ 평균 속도 + 회전·집기 시간, example: 320 }
         stackHeightCm: { type: number, example: 100.0 }
         layerCount: { type: integer, nullable: true, example: 4 }

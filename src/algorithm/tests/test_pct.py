@@ -88,3 +88,12 @@ def test_fragile_rule_holds_with_pct(pct):
                 on_top = abs(p.z - (f.z + f.h)) < 1.0 and min(p.x + p.w, f.x + f.w) - max(p.x, f.x) > 1e-6 \
                     and min(p.y + p.l, f.y + f.l) - max(p.y, f.y) > 1e-6
                 assert not (on_top and (by_id[p.box_id].weight_kg or 0) > 0.5), (plan.mode, p)
+
+
+def test_pct_keeps_gap(pct):
+    from test_gap_score import _check_gap
+
+    for seed in range(3):
+        for layout in pct.layouts(_job(seed), PALLET, seed=seed)[:4]:
+            ps = [type("P", (), dict(x=p.x, y=p.y, z=p.z, w=p.out_w, l=p.out_l, h=p.out_h)) for p in layout.placed]
+            _check_gap(ps, 1.0)

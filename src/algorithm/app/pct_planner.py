@@ -25,7 +25,7 @@ from typing import List, Optional, Sequence
 
 import numpy as np
 
-from .packer import Layout, Placed, max_height, weight
+from .packer import EPS, Layout, Placed, box_gap, footprint_overlap, max_height, real_support_ratio, weight
 from .schemas import BoxIn, Pallet
 
 log = logging.getLogger("algorithm.pct")
@@ -38,6 +38,10 @@ DEFAULT_SPACE_DIR = ROBOBPP / "code/learning_based/PCT/pct_envs/PctDiscrete0"
 INTERNAL_NODES = 80  # max boxes per pallet the model can see
 LEAF_NODES = 50
 SETTING = 1  # PCT setting 1: 2 horizontal orientations + stability check
+# PCT's own stability check accepts some spots that rest on a box corner or
+# float (about 6 % of placements in our tests). Spots whose real support
+# ratio is below this are removed before the model chooses.
+MIN_SUPPORT = 0.6
 
 
 def _load_space_class(space_dir: Path):
@@ -109,17 +113,22 @@ class PctPlanner:
     def layouts(self, boxes: Sequence[BoxIn], pallet: Pallet, seed: int = 0) -> List[Layout]:
         if self.policy is None or len(boxes) > INTERNAL_NODES:
             return []
-        return [self.rollout(order, pallet, f"pct:order-{i}")
+        gap = box_gap()
+        return [self.rollout(order, pallet, f"pct:order-{i}", gap)
                 for i, order in enumerate(self.candidate_orders(boxes, seed))]
 
     # --------------------------------------------------------------- rollout
 
-    def rollout(self, order: Sequence[BoxIn], pallet: Pallet, source: str = "pct") -> Layout:
+    def rollout(self, order: Sequence[BoxIn], pallet: Pallet, source: str = "pct", gap: float = 0.0) -> Layout:
         import torch
 
-        L, W = int(math.floor(pallet.length)), int(math.floor(pallet.width))
+        # Boxes and pallet both grow by the gap (see packer.heuristic_layout),
+        # so real boxes keep at least `gap` between them but may touch the
+        # pallet edges.
+        L, W = int(math.floor(pallet.length + gap)), int(math.floor(pallet.width + gap))
         H = int(math.floor(max_height(pallet)))
-        grid = {b.box_id: (math.ceil(b.w - 1e-6), math.ceil(b.l - 1e-6), math.ceil(b.h - 1e-6)) for b in order}
+        grid = {b.box_id: (math.ceil(b.w + gap - 1e-6), math.ceil(b.l + gap - 1e-6), math.ceil(b.h - 1e-6))
+                for b in order}
         size_min = min(min(s) for s in grid.values())
         space = self.Space(L, W, H, size_min, INTERNAL_NODES)
         factor = 1.0 / max(L, W, H)  # same normalization RoboBPP uses at test time
@@ -130,7 +139,8 @@ class PctPlanner:
             gw, gl, gh = grid[box.box_id]
             leaves = []
             for xs, ys, zs, xe, ye, ze in space.EMSPoint([gw, gl, gh], SETTING):
-                if space.drop_box_virtual([xe - xs, ye - ys, ze - zs], (xs, ys), False, 1, SETTING):
+                if (space.drop_box_virtual([xe - xs, ye - ys, ze - zs], (xs, ys), False, 1, SETTING)
+                        and self._supported(box, xs, ys, xe - xs, ye - ys, gw, gl, placed)):
                     leaves.append([xs, ys, zs, xe, ye, H, 0, 0, 1])
                     if len(leaves) >= LEAF_NODES:
                         break
@@ -161,3 +171,16 @@ class PctPlanner:
             placed.append(Placed(box, float(pb.lx), float(pb.ly), float(pb.lz), float(pb.x), float(pb.y),
                                  float(pb.z), rot, out_w, out_l, box.h))
         return Layout(source, placed, unplaced)
+
+    @staticmethod
+    def _supported(box: BoxIn, x: float, y: float, sx: float, sy: float, gw: int, gl: int,
+                   placed: Sequence[Placed]) -> bool:
+        """Real support ratio of `box` dropped at grid spot (x, y) with footprint sx x sy."""
+        under = [o for o in placed if footprint_overlap(x, y, sx, sy, o) > EPS]
+        if not under:
+            return True
+        z = max(o.top for o in under)
+        out_w, out_l = (box.w, box.l) if (sx, sy) == (gw, gl) else (box.l, box.w)
+        probe = Placed(box, x, y, z, sx, sy, 1.0, 0, out_w, out_l, box.h)
+        below = [o for o in under if abs(o.top - z) < EPS]
+        return real_support_ratio(probe, below) >= MIN_SUPPORT - EPS

@@ -8,7 +8,7 @@
         {"order": 2, "box_id": 1015, "x": 40.0, "y": 0.0, "z": 0.0, "w": 40.0, "l": 30.0, "h": 25.0, "rot": 0}
       ],
       "unplaced_box_ids": [],
-      "metrics": {"fill": 0.28, "height": 30.0, "support_min": 1.0, "com_offset": 0.06},
+      "metrics": {"fill": 0.28, "height": 30.0, "support_min": 1.0, "com_offset": 0.06, "stability_score": 95},
       "pallet_full": false
     }
   ]

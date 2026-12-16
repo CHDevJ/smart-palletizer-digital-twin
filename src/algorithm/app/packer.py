@@ -12,6 +12,7 @@ rotation (rot 0/1) is allowed, as agreed in docs/decisions.md.
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -21,6 +22,16 @@ EPS = 1e-6
 
 # Used while the pallet height limit is undecided (decisions.md #8).
 DEFAULT_MAX_HEIGHT_CM = 180.0
+
+
+# Horizontal clearance between neighbouring boxes, for the gripper and for
+# measurement error (decisions.md #14, draft 1 cm). Boxes may still touch
+# the pallet edges, and boxes stack directly on top of each other.
+DEFAULT_BOX_GAP_CM = 1.0
+
+
+def box_gap() -> float:
+    return max(0.0, float(os.getenv("BOX_GAP_CM", DEFAULT_BOX_GAP_CM)))
 
 
 def max_height(pallet: Pallet) -> float:
@@ -36,9 +47,10 @@ def weight(b: BoxIn) -> float:
 class Placed:
     """One placed box.
 
-    x..h is the footprint used for collision and support checks. PCT works
-    on a 1 cm grid, so its footprint is the box size rounded up; out_w/l/h
-    keep the real (rotated) size that is reported to Spring.
+    x..h is the footprint used for collision checks: the real size plus the
+    box gap on the far x/y sides, and for PCT also rounded up to its 1 cm
+    grid. out_w/l/h keep the real (rotated) size that is reported to Spring
+    and used for the metrics.
     """
 
     box: BoxIn
@@ -93,6 +105,26 @@ def support_ratio(x, y, w, l, z, below: Sequence[Placed]) -> float:
     return min(1.0, area / (w * l))
 
 
+def real_support_ratio(p: Placed, below: Sequence[Placed]) -> float:
+    """Support ratio using real box sizes (footprints include the gap)."""
+    if p.z < EPS:
+        return 1.0
+    area = sum(_overlap_1d(p.x, p.x + p.out_w, o.x, o.x + o.out_w) * _overlap_1d(p.y, p.y + p.out_l, o.y, o.y + o.out_l)
+               for o in below)
+    return min(1.0, area / (p.out_w * p.out_l))
+
+
+def stability_score(support_min: float, com_offset: float) -> int:
+    """0..100 stability score shown on the web (decisions.md #10, draft).
+
+    60 % from support_min, 40 % from how centered the weight is. com_offset
+    0 gives the full 40, 0.5 or more (about 39 cm off-center on a 110x110
+    pallet) gives 0.
+    """
+    centered = max(0.0, 1.0 - 2.0 * com_offset)
+    return int(round(100 * (0.6 * support_min + 0.4 * centered)))
+
+
 def fragile_ok(box: BoxIn, below: Sequence[Placed]) -> bool:
     # FRAGILE: nothing heavier than the fragile box may sit directly on it.
     return all(not (Handling.FRAGILE in o.box.handling and weight(box) > weight(o.box) + EPS) for o in below)
@@ -104,7 +136,7 @@ def fragile_violations(placed: Sequence[Placed]) -> int:
 
 def metrics(placed: Sequence[Placed], pallet: Pallet) -> Metrics:
     if not placed:
-        return Metrics(fill=0.0, height=0.0, support_min=0.0, com_offset=0.0)
+        return Metrics(fill=0.0, height=0.0, support_min=0.0, com_offset=0.0, stability_score=0)
     height = max(p.z + p.out_h for p in placed)
     vol = sum(p.out_w * p.out_l * p.out_h for p in placed)
     fill = vol / (pallet.length * pallet.width * height)
@@ -118,13 +150,15 @@ def metrics(placed: Sequence[Placed], pallet: Pallet) -> Metrics:
     # Denominator: half the pallet diagonal (decisions.md #10 draft).
     half_diag = math.hypot(pallet.length, pallet.width) / 2
     com = math.hypot(cx - pallet.length / 2, cy - pallet.width / 2) / half_diag
-    support = min(support_ratio(p.x, p.y, p.w, p.l, p.z, boxes_below(p, placed)) for p in placed)
+    support = round(min(real_support_ratio(p, boxes_below(p, placed)) for p in placed), 4)
+    com = round(min(1.0, com), 4)
 
     return Metrics(
         fill=round(min(1.0, fill), 4),
         height=round(height, 1),
-        support_min=round(support, 4),
-        com_offset=round(min(1.0, com), 4),
+        support_min=support,
+        com_offset=com,
+        stability_score=stability_score(support, com),
     )
 
 
@@ -208,12 +242,14 @@ def _candidates(placed: Sequence[Placed], w: float, l: float, pallet: Pallet) ->
 
 
 def _best_position(box: BoxIn, placed: Sequence[Placed], pallet: Pallet, cfg: HeuristicConfig,
-                   min_support: float) -> Optional[Placed]:
+                   min_support: float, gap: float) -> Optional[Placed]:
+    """`pallet` is already grown by `gap`; footprints get the same gap added."""
     max_h = max_height(pallet)
     best: Optional[Tuple[tuple, Placed]] = None
-    for rot, (w, l) in ((0, (box.w, box.l)), (1, (box.l, box.w))):
+    for rot, (rw, rl) in ((0, (box.w, box.l)), (1, (box.l, box.w))):
         if rot == 1 and abs(box.w - box.l) < EPS:
             continue
+        w, l = rw + gap, rl + gap
         xs, ys = _candidates(placed, w, l, pallet)
         for x in xs:
             if x + w > pallet.length + EPS:
@@ -230,19 +266,24 @@ def _best_position(box: BoxIn, placed: Sequence[Placed], pallet: Pallet, cfg: He
                     continue
                 key = cfg.score(x, y, z, w, l, box.h, pallet) + (rot,)
                 if best is None or key < best[0]:
-                    best = (key, Placed(box, x, y, z, w, l, box.h, rot))
+                    best = (key, Placed(box, x, y, z, w, l, box.h, rot, rw, rl, box.h))
     return best[1] if best else None
 
 
-def heuristic_layout(boxes: Sequence[BoxIn], pallet: Pallet, mode: PlanMode) -> Layout:
+def heuristic_layout(boxes: Sequence[BoxIn], pallet: Pallet, mode: PlanMode,
+                     gap: Optional[float] = None) -> Layout:
     cfg = HEURISTICS[mode]
+    gap = box_gap() if gap is None else gap
+    # Growing the pallet by the gap lets the last box in a row sit flush
+    # against the far pallet edge while keeping `gap` between boxes.
+    grown = Pallet(length=pallet.length + gap, width=pallet.width + gap, max_height=max_height(pallet))
     limits = [cfg.min_support] + [s for s in SUPPORT_FALLBACK if s < cfg.min_support]
     placed: List[Placed] = []
     unplaced: List[int] = []
     for box in sorted(boxes, key=cfg.order_key):
         spot = None
         for limit in limits:
-            spot = _best_position(box, placed, pallet, cfg, limit)
+            spot = _best_position(box, placed, grown, cfg, limit, gap)
             if spot:
                 break
         if spot is None:
