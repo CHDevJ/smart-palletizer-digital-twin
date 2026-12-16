@@ -53,3 +53,11 @@
   - 측정 판정 OK → `BUFFERED`, REMEASURE → `REMEASURE_WAITING`. QR을 못 읽은 상자는 운송장번호 없이 저장
   - 빈 DB면 초기 데이터 입력: 팔레트 110 × 110cm(두께 15, 적재 높이 135), 도착지 A~D(버퍼 10). 도착지 이름은 국가 확정 전까지 `도착지 A` 형식
   - 테스트는 H2(PostgreSQL 모드)로 돌려 로컬 DB 없이 실행. 예정 목록·계획 단계 기본 방안 저장은 계획/실제 단계 합의 후 별도 이슈
+- Spring 알고리즘 서버 연동과 적재 작업·적재안 API (Jira DT-22)
+  - 알고리즘 서버 `POST /plan` 클라이언트(타임아웃 30초). 모서리 좌표 → 바닥 중심, `rot` → `yawDeg`, `fill` → `fillRatePct`, mode ↔ A/B/C 변환. 층(`layer`)은 z 높이 순서, 무게중심은 상자 무게 가중 평균(무게 없으면 1000cm³당 1kg)
+  - API: `GET/POST /load-jobs`, `GET /load-jobs/{id}`, `POST/GET /load-jobs/{id}/plans`, `GET /plans/{id}` (`/api/v1` 아래)
+  - 버퍼가 차면(10개) 적재 작업을 자동으로 만들고 계산 시작. 수동 생성도 만들자마자 계산 시작(명세는 수동이면 `POST /plans`를 따로 부르는 흐름이지만, 상태가 PLANNING인데 계산이 안 도는 경우를 없애려고 바꿈)
+  - 계산은 트랜잭션 커밋 뒤 백그라운드에서 실행. 다시 요청하면 예전 계산 결과는 버림(`plan_request_no`). 실패하면 `PLAN_FAILED`와 `planErrorCode`(`PLAN_INFEASIBLE`, `MODEL_NOT_READY`, `ALGORITHM_TIMEOUT`, `ALGORITHM_UNAVAILABLE` 등)
+  - `GET /load-jobs/{id}/plans` 응답에 명세에 없는 `status`, `planErrorCode`를 추가(SSE 전까지 웹이 상태를 확인하는 용도)
+  - 가상 박스 생성 `POST /api/v1/dev/virtual-boxes` {destinationCode, count, seed, mismatchRate}: QR 정보와 측정값을 만들어 버퍼에 넣음. 크기는 우체국 택배 상자 1~6호(박스 5종 확정 전 임시), 측정 오차 ±0.3cm, mismatchRate(기본 0.1) 비율로 한 변이 3~6cm 다름, FRAGILE 10%. 같은 시드면 같은 상자. `dt.dev-tools.enabled=false`로 끌 수 있음
+  - 로컬 확인: 알고리즘 서버(휴리스틱) + PostgreSQL에서 가상 박스 10개 → 적재 작업 자동 생성 → A·B·C안 저장, 모든 상자가 110×110 안에 있음. 알고리즘 서버를 끄면 `ALGORITHM_UNAVAILABLE`로 실패 처리
