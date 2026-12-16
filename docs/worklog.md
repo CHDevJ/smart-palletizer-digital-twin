@@ -47,3 +47,9 @@
   - 측정 방식(위 카메라 가로·세로, 옆 카메라 높이), 반올림 규칙 명세에 추가
   - Jira DT-11의 언리얼 현재 구현과 명세가 다른 점을 decisions.md #22로 정리. 쌓는 순서를 `seq`로 정했다고 적었던 줄은 DT-11의 기존 합의(중심 높이 순)와 달라서 지우고 #22로 옮김
 
+- Spring Entity·DB 스키마 구성 (Jira DT-20)
+  - Entity: `PalletType`, `Destination`, `Shipment`(QR 정보, PK 운송장번호), `Box`(측정값), `LoadJob`, `Plan`, `Placement`, `Execution`, `ExecutionStep`. `openapi.yaml` components 기준
+  - 크기·좌표는 `DECIMAL(5,1)`(cm 소수 첫째 자리), 무게 `DECIMAL(6,2)`, 적재율 `DECIMAL(5,2)`
+  - 측정 판정 OK → `BUFFERED`, REMEASURE → `REMEASURE_WAITING`. QR을 못 읽은 상자는 운송장번호 없이 저장
+  - 빈 DB면 초기 데이터 입력: 팔레트 110 × 110cm(두께 15, 적재 높이 135), 도착지 A~D(버퍼 10). 도착지 이름은 국가 확정 전까지 `도착지 A` 형식
+  - 테스트는 H2(PostgreSQL 모드)로 돌려 로컬 DB 없이 실행. 예정 목록·계획 단계 기본 방안 저장은 계획/실제 단계 합의 후 별도 이슈
