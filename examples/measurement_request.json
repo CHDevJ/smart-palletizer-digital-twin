@@ -5,6 +5,5 @@
   "measuredCm": {"w": 42.1, "d": 27.9, "h": 16.1},
   "status": "OK",
   "reason": null,
-  "defect": {"checked": false, "type": null, "score": null},
   "measuredAt": "2026-12-15T10:32:05+09:00"
 }

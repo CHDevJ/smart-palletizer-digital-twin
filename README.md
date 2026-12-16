@@ -46,7 +46,7 @@ git submodule update --init third_party/RoboBPP             # RoboBPP까지
 
 ## 데이터 흐름
 1. 백엔드 담당이 QR 정보(운송장번호, 도착지 A~D, 규격 크기, 무게, 취급 주의, 내용물)를 `POST /shipments`로 미리 등록
-2. 비전이 QR에서 운송장번호를 읽고 크기를 재서 `POST /boxes/measurements`로 측정값 등록 (판정 OK·REMEASURE·REJECT는 비전이 함)
+2. 비전이 QR에서 운송장번호를 읽고 크기를 재서(위 카메라 가로·세로, 옆 카메라 높이) `POST /boxes/measurements`로 측정값 등록 (판정 OK·REMEASURE는 비전이 함)
 3. Spring이 `OK` 상자를 도착지 버퍼에 넣고, 10개가 차면 적재 작업을 만들고 알고리즘 서버 `POST /plan` 호출
 4. 적재안 3개(A 적재량 최대, B 균형, C 안정성 최대)를 저장하고 웹에 SSE `plan.generated`, 언리얼에 WebSocket `plan.preview`
 5. 웹이 `POST /load-jobs/{id}/confirm`으로 하나를 확정하면 언리얼에 WebSocket `execution.assign`

@@ -20,8 +20,9 @@ from .schemas import BoxIn, Handling, Metrics, Pallet, Placement, Plan, PlanMode
 
 EPS = 1e-6
 
-# Used while the pallet height limit is undecided (decisions.md #8).
-DEFAULT_MAX_HEIGHT_CM = 180.0
+# Used when Spring sends max_height null: total height 150 cm including the
+# pallet, minus a 15 cm pallet deck (standard T11, assumed; decisions.md #8).
+DEFAULT_MAX_HEIGHT_CM = 135.0
 
 
 # Horizontal clearance between neighbouring boxes, for the gripper and for
