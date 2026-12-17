@@ -61,3 +61,10 @@
   - `GET /load-jobs/{id}/plans` 응답에 명세에 없는 `status`, `planErrorCode`를 추가(SSE 전까지 웹이 상태를 확인하는 용도)
   - 가상 박스 생성 `POST /api/v1/dev/virtual-boxes` {destinationCode, count, seed, mismatchRate}: QR 정보와 측정값을 만들어 버퍼에 넣음. 크기는 우체국 택배 상자 1~6호(박스 5종 확정 전 임시), 측정 오차 ±0.3cm, mismatchRate(기본 0.1) 비율로 한 변이 3~6cm 다름, FRAGILE 10%. 같은 시드면 같은 상자. `dt.dev-tools.enabled=false`로 끌 수 있음
   - 로컬 확인: 알고리즘 서버(휴리스틱) + PostgreSQL에서 가상 박스 10개 → 적재 작업 자동 생성 → A·B·C안 저장, 모든 상자가 110×110 안에 있음. 알고리즘 서버를 끄면 `ALGORITHM_UNAVAILABLE`로 실패 처리
+
+## 2026-12-17
+- Spring 기준 정보 API (Jira DT-29)
+  - `GET/POST /destinations`, `PATCH /destinations/{id}`, `GET /pallet-types` (`/api/v1` 아래)
+  - `POST`: `bufferCapacity`를 빼면 10. 같은 코드면 409 `DUPLICATE_CODE`, 없는 팔레트 규격이면 404 `PALLET_TYPE_NOT_FOUND`
+  - `PATCH`: 보낸 필드만 바꿈(이름·버퍼 용량·팔레트 규격·사용 여부)
+  - 아직 안 한 것: `active: false`여도 측정값·가상 박스를 그대로 받음. 버퍼 용량을 줄여도 다음 상자가 들어올 때 적재 작업이 생김
