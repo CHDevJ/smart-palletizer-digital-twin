@@ -63,6 +63,11 @@
   - 로컬 확인: 알고리즘 서버(휴리스틱) + PostgreSQL에서 가상 박스 10개 → 적재 작업 자동 생성 → A·B·C안 저장, 모든 상자가 110×110 안에 있음. 알고리즘 서버를 끄면 `ALGORITHM_UNAVAILABLE`로 실패 처리
 
 ## 2026-12-17
+- Spring 기준 정보 API (Jira DT-29)
+  - `GET/POST /destinations`, `PATCH /destinations/{id}`, `GET /pallet-types` (`/api/v1` 아래)
+  - `POST`: `bufferCapacity`를 빼면 10. 같은 코드면 409 `DUPLICATE_CODE`, 없는 팔레트 규격이면 404 `PALLET_TYPE_NOT_FOUND`
+  - `PATCH`: 보낸 필드만 바꿈(이름·버퍼 용량·팔레트 규격·사용 여부)
+  - 아직 안 한 것: `active: false`여도 측정값·가상 박스를 그대로 받음. 버퍼 용량을 줄여도 다음 상자가 들어올 때 적재 작업이 생김
 - Spring 적재안 확정·적재 작업 취소 API (Jira DT-28)
   - `POST /load-jobs/{id}/confirm` {planId}: `PLANNED`일 때만 확정, 실행(`READY`)을 만들고 `confirmedAt` 저장. 다른 작업의 적재안이면 400 `PLAN_NOT_IN_JOB`, 이미 확정·취소면 409 `PLAN_ALREADY_CONFIRMED`, 계산 중·계산 실패면 409 `PLANS_NOT_READY`
   - `POST /load-jobs/{id}/cancel`: 실행 시작 전(`PLANNING`~`CONFIRMED`, 실행 `READY`)이면 상자를 버퍼로 되돌리고 `CANCELLED`, 만들어 둔 실행은 지움. 시작 후면 409 `EXECUTION_IN_PROGRESS`. 두 번 취소해도 200
