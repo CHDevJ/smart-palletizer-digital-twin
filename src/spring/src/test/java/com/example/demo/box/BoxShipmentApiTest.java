@@ -1,0 +1,116 @@
+package com.example.demo.box;
+
+import com.example.demo.algorithm.AlgorithmClient;
+import com.example.demo.algorithm.AlgorithmException;
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+/** QR info -> vision measurements (REMEASURE, overwrite, replay, errors) -> buffer full on destination C. */
+@SpringBootTest
+@AutoConfigureMockMvc
+class BoxShipmentApiTest {
+
+    @Autowired MockMvcTester mvc;
+    @MockitoBean AlgorithmClient algorithmClient;
+
+    @Test
+    void shipmentsAndMeasurements() throws Exception {
+        when(algorithmClient.plan(any())).thenThrow(new AlgorithmException("MODEL_NOT_READY", "test"));
+
+        // QR info
+        String shipments = """
+                {"items":[
+                  {"trackingNo":"999900000001","destinationCode":"C","nominalCm":{"w":42,"d":28,"h":16},
+                   "weightKg":3.2,"handling":["FRAGILE"],"contents":"의류"},
+                  {"trackingNo":"999900000002","destinationCode":"C","nominalCm":{"w":60,"d":40,"h":30}}]}""";
+        assertThat(post("/api/v1/shipments", shipments)).hasStatus(HttpStatus.CREATED)
+                .bodyJson().extractingPath("$.created").isEqualTo(2);
+        assertThat(post("/api/v1/shipments", shipments)).hasStatus(HttpStatus.CONFLICT)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("DUPLICATE_TRACKING_NO");
+        assertThat(post("/api/v1/shipments", shipments.replace("999900000001", "999900000003")
+                .replace("999900000002", "999900000004").replace("\"C\"", "\"Z\"")))
+                .hasStatus(HttpStatus.NOT_FOUND)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("UNKNOWN_DESTINATION_CODE");
+        assertThat(mvc.get().uri("/api/v1/shipments/999900000003").exchange()).hasStatus(HttpStatus.NOT_FOUND);
+        MvcTestResult one = mvc.get().uri("/api/v1/shipments/999900000001").exchange();
+        assertThat(one).hasStatusOk();
+        assertThat(one).bodyJson().extractingPath("$.handling[0]").isEqualTo("FRAGILE");
+        assertThat(mvc.get().uri("/api/v1/shipments?destinationCode=C").exchange())
+                .bodyJson().extractingPath("$.total").isEqualTo(2);
+
+        // REMEASURE, then OK overwrites the same box, then a replayed OK returns 200
+        MvcTestResult remeasure = post("/api/v1/boxes/measurements",
+                measurement("\"999900000001\"", "REMEASURE", "null", "\"MEASURE_FAILED\""));
+        assertThat(remeasure).hasStatus(HttpStatus.CREATED);
+        assertThat(remeasure).bodyJson().extractingPath("$.status").isEqualTo("REMEASURE_WAITING");
+        assertThat(remeasure).bodyJson().extractingPath("$.buffer.count").isEqualTo(0);
+        int boxId = JsonPath.read(remeasure.getResponse().getContentAsString(), "$.boxId");
+
+        String ok = measurement("\"999900000001\"", "OK", "{\"w\":42.1,\"d\":27.9,\"h\":16.1}", "null");
+        MvcTestResult measured = post("/api/v1/boxes/measurements", ok);
+        assertThat(measured).hasStatus(HttpStatus.CREATED);
+        assertThat(measured).bodyJson().extractingPath("$.boxId").isEqualTo(boxId);
+        assertThat(measured).bodyJson().extractingPath("$.status").isEqualTo("BUFFERED");
+        assertThat(measured).bodyJson().extractingPath("$.buffer.count").isEqualTo(1);
+        assertThat(post("/api/v1/boxes/measurements", ok)).hasStatus(HttpStatus.OK)
+                .bodyJson().extractingPath("$.boxId").isEqualTo(boxId);
+
+        MvcTestResult box = mvc.get().uri("/api/v1/boxes/{id}", boxId).exchange();
+        assertThat(box).hasStatusOk();
+        assertThat(box).bodyJson().extractingPath("$.weightKg").isEqualTo(3.2);
+        assertThat(box).bodyJson().extractingPath("$.measuredCm.w").isEqualTo(42.1);
+        assertThat(box).bodyJson().extractingPath("$.reason").isNull();
+
+        // errors
+        assertThat(post("/api/v1/boxes/measurements", measurement("\"999900000002\"", "OK", "null", "null")))
+                .hasStatus(HttpStatus.BAD_REQUEST).bodyJson().extractingPath("$.error.code").isEqualTo("VALIDATION_ERROR");
+        assertThat(post("/api/v1/boxes/measurements",
+                measurement("\"999900000002\"", "OK", "{\"w\":120,\"d\":40,\"h\":30}", "null")))
+                .hasStatus(HttpStatus.BAD_REQUEST).bodyJson().extractingPath("$.error.code").isEqualTo("INVALID_DIMENSIONS");
+        assertThat(post("/api/v1/boxes/measurements",
+                measurement("\"12345\"", "OK", "{\"w\":42,\"d\":28,\"h\":16}", "null")))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(mvc.get().uri("/api/v1/boxes/{id}", 999999).exchange()).hasStatus(HttpStatus.NOT_FOUND)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("BOX_NOT_FOUND");
+
+        // QR unreadable: stored without tracking number
+        assertThat(post("/api/v1/boxes/measurements", measurement("null", "REMEASURE", "null", "\"QR_UNREADABLE\"")))
+                .hasStatus(HttpStatus.CREATED).bodyJson().extractingPath("$.trackingNo").isNull();
+        assertThat(mvc.get().uri("/api/v1/boxes?status=REMEASURE_WAITING").exchange())
+                .bodyJson().extractingPath("$.total").isEqualTo(1);
+
+        // 9 more OK boxes (no QR info registered) fill the buffer of 10 and create a load job
+        MvcTestResult last = null;
+        for (int i = 10; i < 19; i++) {
+            last = post("/api/v1/boxes/measurements",
+                    measurement("\"9999000000" + i + "\"", "OK", "{\"w\":30,\"d\":20,\"h\":10}", "null"));
+            assertThat(last).hasStatus(HttpStatus.CREATED);
+        }
+        assertThat(last).bodyJson().extractingPath("$.loadJobId").isNotNull();
+        assertThat(last).bodyJson().extractingPath("$.status").isEqualTo("ASSIGNED");
+        assertThat(last).bodyJson().extractingPath("$.buffer.count").isEqualTo(0);
+    }
+
+    private MvcTestResult post(String uri, String body) {
+        return mvc.post().uri(uri).contentType(MediaType.APPLICATION_JSON).content(body).exchange();
+    }
+
+    private static String measurement(String trackingNo, String status, String measured, String reason) {
+        return """
+                {"trackingNo":%s,"destinationCode":"C","nominalCm":{"w":42,"d":28,"h":16},"measuredCm":%s,
+                 "status":"%s","reason":%s,"measuredAt":"2026-12-17T10:00:00+09:00"}"""
+                .formatted(trackingNo, measured, status, reason);
+    }
+}

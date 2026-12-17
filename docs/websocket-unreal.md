@@ -95,7 +95,7 @@
   }
 }
 ```
-`boxId`는 비전 라인의 상자와 적재안의 상자를 같은 상자로 맞추는 번호다. `REMEASURE_WAITING` 상자도 보내고, 언리얼은 `reason`(`MULTIPLE_BOXES`, `QR_UNREADABLE`, `SIZE_MISMATCH`, 비전과 확정 전)을 보고 재측정 라인으로 보내거나 경고로 표시한다. 거부(`REJECTED`) 상자는 없다(2026-12-16).
+`boxId`는 비전 라인의 상자와 적재안의 상자를 같은 상자로 맞추는 번호다. `REMEASURE_WAITING` 상자도 보내고, 언리얼은 `reason`(`MULTIPLE_BOXES`, `QR_UNREADABLE`, `MEASURE_FAILED`, `SIZE_MISMATCH`)을 보고 재측정 라인으로 보내거나 경고로 표시한다. 거부(`REJECTED`) 상자는 없다(2026-12-16).
 
 ### plan.preview (백엔드 → 언리얼)
 ```json

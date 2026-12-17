@@ -1,0 +1,132 @@
+package com.example.demo.box;
+
+import com.example.demo.box.BoxDtos.BoxView;
+import com.example.demo.box.BoxDtos.Buffer;
+import com.example.demo.box.BoxDtos.MeasurementCreate;
+import com.example.demo.box.BoxDtos.MeasurementResult;
+import com.example.demo.common.ApiDtos.SizeCmDto;
+import com.example.demo.common.ApiException;
+import com.example.demo.common.PageResponse;
+import com.example.demo.domain.Box;
+import com.example.demo.domain.BoxStatus;
+import com.example.demo.domain.Destination;
+import com.example.demo.domain.LoadJob;
+import com.example.demo.domain.MeasurementStatus;
+import com.example.demo.domain.PalletType;
+import com.example.demo.domain.Shipment;
+import com.example.demo.repository.BoxRepository;
+import com.example.demo.repository.ShipmentRepository;
+import com.example.demo.shipment.ShipmentService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+
+/** POST /boxes/measurements from vision, and box queries. */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class BoxService {
+
+    private final BoxRepository boxRepository;
+    private final ShipmentRepository shipmentRepository;
+    private final ShipmentService shipmentService;
+    private final BoxIntakeService boxIntakeService;
+
+    /** @param created false when the tracking number was already measured OK (replayed request). */
+    public record Measured(MeasurementResult result, boolean created) {
+    }
+
+    // shortcut: no 409 BUFFER_FULL; a full buffer always starts a new load job. Add it once one pallet per destination is enforced.
+    @Transactional
+    public Measured measure(MeasurementCreate req) {
+        if (req.status() == MeasurementStatus.OK && (req.measuredCm() == null || req.trackingNo() == null)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
+                    "OK 판정이면 trackingNo와 measuredCm이 필요합니다.", null);
+        }
+        Destination destination = shipmentService.destinationByCode(req.destinationCode());
+
+        Optional<Box> previous = Optional.empty();
+        Shipment shipment = null;
+        if (req.trackingNo() != null) {
+            previous = boxRepository.findFirstByShipmentTrackingNoOrderByIdDesc(req.trackingNo());
+            if (previous.isPresent() && previous.get().getStatus() != BoxStatus.REMEASURE_WAITING) {
+                return new Measured(result(previous.get(), null), false);
+            }
+            shipment = shipmentRepository.findById(req.trackingNo()).orElse(null);
+            if (shipment == null) {
+                // Box.shipment is the only place the tracking number is stored, so keep a minimal QR record.
+                log.warn("No QR info for tracking number {}, registering it from the measurement", req.trackingNo());
+                shipment = shipmentRepository.save(new Shipment(req.trackingNo(), destination,
+                        req.nominalCm().toEntity(), null, null, null));
+            } else if (!shipment.getDestination().getId().equals(destination.getId())) {
+                log.warn("Tracking number {}: vision sent destination {} but QR info says {}, using QR info",
+                        req.trackingNo(), req.destinationCode(), shipment.getDestination().getCode());
+                destination = shipment.getDestination();
+            }
+        }
+        checkDimensions(req, destination.getPalletType());
+
+        Box box;
+        if (previous.isPresent()) {
+            box = previous.get();
+            box.remeasure(destination, req.status(), req.reason(), req.nominalCm().toEntity(),
+                    req.measuredCm() == null ? null : req.measuredCm().toEntity(), req.measuredAt());
+        } else {
+            box = new Box(shipment, destination, req.status(), req.reason(), req.nominalCm().toEntity(),
+                    req.measuredCm() == null ? null : req.measuredCm().toEntity(), req.measuredAt());
+        }
+        Long loadJobId = boxIntakeService.receive(box).map(LoadJob::getId).orElse(null);
+        return new Measured(result(box, loadJobId), true);
+    }
+
+    private static void checkDimensions(MeasurementCreate req, PalletType pallet) {
+        for (SizeCmDto size : new SizeCmDto[]{req.nominalCm(), req.measuredCm()}) {
+            if (size == null) continue;
+            if (!size.isPositive() || !fitsPallet(size, pallet)) {
+                Map<String, Object> details = new HashMap<>();
+                details.put("sizeCm", size);
+                details.put("palletTypeId", pallet.getId());
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DIMENSIONS",
+                        "상자 크기가 0 이하이거나 팔레트보다 큽니다.", details);
+            }
+        }
+    }
+
+    /** Horizontal rotation allowed, so compare long side with long side. */
+    static boolean fitsPallet(SizeCmDto size, PalletType pallet) {
+        BigDecimal boxLong = size.w().max(size.d());
+        BigDecimal boxShort = size.w().min(size.d());
+        BigDecimal palletLong = pallet.getLengthCm().max(pallet.getWidthCm());
+        BigDecimal palletShort = pallet.getLengthCm().min(pallet.getWidthCm());
+        BigDecimal maxHeight = pallet.getMaxStackHeightCm();
+        return boxLong.compareTo(palletLong) <= 0 && boxShort.compareTo(palletShort) <= 0
+                && (maxHeight == null || size.h().compareTo(maxHeight) <= 0);
+    }
+
+    private MeasurementResult result(Box box, Long loadJobId) {
+        Destination destination = box.getDestination();
+        return new MeasurementResult(box.getId(), box.getTrackingNo(), box.getStatus(), destination.getId(),
+                new Buffer(boxIntakeService.bufferCount(destination), destination.getBufferCapacity()), loadJobId);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<BoxView> list(BoxStatus status, Long destinationId, int page, int size) {
+        var result = boxRepository.search(status, destinationId, PageRequest.of(page - 1, size));
+        return new PageResponse<>(result.map(BoxView::of).getContent(), result.getTotalElements());
+    }
+
+    @Transactional(readOnly = true)
+    public BoxView get(long boxId) {
+        return boxRepository.findById(boxId).map(BoxView::of)
+                .orElseThrow(() -> ApiException.notFound("BOX_NOT_FOUND", "상자를 찾을 수 없습니다.",
+                        Map.of("boxId", boxId)));
+    }
+}
