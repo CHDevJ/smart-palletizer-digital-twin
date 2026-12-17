@@ -48,9 +48,10 @@ public class Destination {
         this.active = true;
     }
 
-    public void update(String name, Integer bufferCapacity, Boolean active) {
+    public void update(String name, Integer bufferCapacity, PalletType palletType, Boolean active) {
         if (name != null) this.name = name;
         if (bufferCapacity != null) this.bufferCapacity = bufferCapacity;
+        if (palletType != null) this.palletType = palletType;
         if (active != null) this.active = active;
     }
 }
