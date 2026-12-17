@@ -63,6 +63,11 @@
   - 로컬 확인: 알고리즘 서버(휴리스틱) + PostgreSQL에서 가상 박스 10개 → 적재 작업 자동 생성 → A·B·C안 저장, 모든 상자가 110×110 안에 있음. 알고리즘 서버를 끄면 `ALGORITHM_UNAVAILABLE`로 실패 처리
 
 ## 2026-12-17
+- Spring 실행 조회 API (Jira DT-30)
+  - `GET /executions?status=&destinationId=&page=&size=`, `GET /executions/{id}` (`/api/v1` 아래). 최신 실행부터
+  - 진행률: `done` = PLACED 단계 수, `failed` = FAILED·SKIPPED 단계 수, `total` = 적재안 배치 수. 실행이 끝나면 done + failed = total
+  - 상세는 적재안 배치 목록(`GET /plans/{id}`의 placements와 같은 형식)과 단계별 결과를 함께 줌
+  - 단계 기록(`ExecutionStep`)은 언리얼 WebSocket 작업에서 채움. 그전까지는 확정 후 `READY` 실행만 보임
 - Spring 기준 정보 API (Jira DT-29)
   - `GET/POST /destinations`, `PATCH /destinations/{id}`, `GET /pallet-types` (`/api/v1` 아래)
   - `POST`: `bufferCapacity`를 빼면 10. 같은 코드면 409 `DUPLICATE_CODE`, 없는 팔레트 규격이면 404 `PALLET_TYPE_NOT_FOUND`

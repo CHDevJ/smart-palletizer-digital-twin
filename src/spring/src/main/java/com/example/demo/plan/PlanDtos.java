@@ -55,7 +55,7 @@ public final class PlanDtos {
             int yawDeg,
             Integer layer) {
 
-        static PlacementDto of(Placement p) {
+        public static PlacementDto of(Placement p) {
             return new PlacementDto(p.getSeq(), p.getBox().getId(), p.getBox().getMeshCode(),
                     Vec3CmDto.of(p.getSize()), Vec3CmDto.of(p.getPosition()), p.getYawDeg(), p.getLayer());
         }
