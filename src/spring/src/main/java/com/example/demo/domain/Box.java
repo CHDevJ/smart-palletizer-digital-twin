@@ -83,6 +83,12 @@ public class Box {
     public Box(Shipment shipment, Destination destination, MeasurementStatus measurementStatus,
                RemeasureReason reason, SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
         this.shipment = shipment;
+        remeasure(destination, measurementStatus, reason, nominal, measured, measuredAt);
+    }
+
+    /** Overwrites a REMEASURE_WAITING record with a new measurement of the same box. */
+    public void remeasure(Destination destination, MeasurementStatus measurementStatus, RemeasureReason reason,
+                          SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
         this.destination = destination;
         this.status = measurementStatus == MeasurementStatus.OK ? BoxStatus.BUFFERED : BoxStatus.REMEASURE_WAITING;
         this.reason = measurementStatus == MeasurementStatus.OK ? null : reason;

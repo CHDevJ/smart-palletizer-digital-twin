@@ -69,3 +69,12 @@
   - 계산 중에 취소하면 알고리즘 결과를 저장하지 않음(`PlanningWorker`가 `PLANNING` 상태일 때만 저장)
   - 확정·취소가 동시에 와도 하나씩 처리되도록 적재 작업 행을 잠금
   - 아직 안 한 것: `confirmedBy`·`memo` 저장, 언리얼 WebSocket `execution.assign`·`execution.cancel` 전송(WebSocket 서버 작업에서). 취소로 버퍼가 다시 차도 다음 상자가 들어올 때 적재 작업이 생김
+- Spring QR 정보·상자 측정 API (Jira DT-27)
+  - API: `POST/GET /shipments`, `GET /shipments/{trackingNo}`, `POST /boxes/measurements`, `GET /boxes`, `GET /boxes/{boxId}` (`/api/v1` 아래)
+  - `POST /shipments`는 한 건이라도 오류면 전체를 저장하지 않음. 같은 요청 안의 중복 운송장번호도 `DUPLICATE_TRACKING_NO`
+  - 측정: `REMEASURE` 뒤 같은 운송장번호가 오면 같은 상자(boxId)를 덮어씀. 이미 `OK`면 저장하지 않고 200. `OK`인데 `trackingNo`나 `measuredCm`이 없으면 `VALIDATION_ERROR`
+  - `INVALID_DIMENSIONS`: 0 이하이거나 팔레트 가로·세로(수평 회전 허용)나 적재 높이(135cm)를 넘을 때
+  - QR 정보가 없는 운송장번호는 측정값의 도착지·규격 크기로 QR 정보를 자동 등록(상자와 운송장번호를 잇는 곳이 QR 정보뿐이라서). 이후 같은 번호로 `POST /shipments`하면 409
+  - 비전이 보낸 도착지가 QR 정보와 다르면 QR 정보를 따르고 경고 로그
+  - 재측정 사유에 `MEASURE_FAILED`(크기를 잴 수 없음) 추가, QR 문자열 형식 확정 (Jira DT-23, decisions.md)
+  - 명세와 다른 점: `409 BUFFER_FULL` 없음(버퍼가 차면 항상 새 적재 작업 생성). 다시 보낸 요청(200)의 `loadJobId`는 null

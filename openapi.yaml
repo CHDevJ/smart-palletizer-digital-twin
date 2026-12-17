@@ -651,8 +651,8 @@ components:
       description: 비전 판정. OK만 적재
     RemeasureReason:
       type: string
-      enum: [MULTIPLE_BOXES, QR_UNREADABLE, SIZE_MISMATCH]
-      description: 재측정 사유. 초안이며 비전 담당이 정해서 알려 주기로 함(docs/decisions.md #15)
+      enum: [MULTIPLE_BOXES, QR_UNREADABLE, MEASURE_FAILED, SIZE_MISMATCH]
+      description: "재측정 사유. QR_UNREADABLE QR을 못 읽음·형식 오류, MULTIPLE_BOXES 상자 2개 이상, MEASURE_FAILED 크기를 잴 수 없음, SIZE_MISMATCH 규격과 많이 다름 (Jira DT-23)"
     MeasurementCreate:
       type: object
       required: [trackingNo, destinationCode, nominalCm, status, measuredAt]

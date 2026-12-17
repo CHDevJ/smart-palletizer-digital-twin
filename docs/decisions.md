@@ -8,7 +8,6 @@
 | 10 | `com_offset` 분모, `stabilityScore`(0~100) 계산식 | 초안 적용(12-16): 분모는 팔레트 대각선의 절반. 점수 = round(100 × (0.6 × support_min + 0.4 × max(0, 1 − 2 × com_offset))). 알고리즘 서버가 `stability_score`로 계산하고 Spring은 그대로 전달. 측정 평균 volume 74 / balanced 82 / stable 87 | 최혁 |
 | 11 | `handling: NO_TIP`의 의미 | 지금은 모든 박스가 수평 회전만 하므로 계산에 영향 없음. 6방향 회전을 허용할 때만 의미가 생김 | 최혁 |
 | 14 | 박스 사이 여유 값 | 초안 적용(12-16): 수평 1cm (`BOX_GAP_CM`), 팔레트 가장자리는 붙어도 됨, 위아래 간격 없음. 그리퍼 폭·비전 측정 오차를 받으면 확정 | 최혁, 로봇, 비전 담당 |
-| 15 | 재측정 `reason` 코드 목록, QR 문자열 형식(순서·구분자) | 비전이 정해서 알려 주기로 함(12-16). 초안 `MULTIPLE_BOXES`, `QR_UNREADABLE`, `SIZE_MISMATCH` | 비전 담당 |
 | 16 | 언리얼 쪽 세부 (보낼 범위, 재측정 상자 표시, 미리보기 단위, 팔레트 교체 시점, 배속) | `docs/websocket-unreal.md` 초안 기준 | 언리얼 담당 |
 | 17 | 모드별 선택 기준 (임시) | 후보(휴리스틱 3개 + PCT 순서 32개) 중 FRAGILE 위반 제외 → 놓은 상자 수 → 모드 점수. volume: fill − 0.001×height, balanced: fill + 0.5×support_min − 0.5×com_offset, stable: support_min − com_offset + 0.2×fill. 휴리스틱 자체 기준(상자 순서, 최소 지지율 0.6/0.8/0.95, 위치)도 임시값. 가중치는 근거 없음 (`src/algorithm/app/planner.py`, `packer.py`) | 최혁 |
 | 18 | `FRAGILE` 처리 | 모든 모드에서 뒤로 미루고, 그보다 무거운 상자를 바로 위에 올리지 않음 (바로 아래 상자만 검사) | 팀 전체 |
@@ -31,6 +30,7 @@
 - 버퍼 10개가 차거나 웹에서 수동으로 만들 때만 적재 작업이 생긴다(타임아웃 없음). 적재 작업 하나 = 팔레트 한 장.
 - 언리얼은 WebSocket, 웹은 REST + SSE. OPC UA는 언리얼 안에서만.
 - 알고리즘은 PCT 기반 ToP를 기본으로 한다. 안 되면 PCT + 앞의 N개 순서 탐색으로 대체한다.
+- 2026-12-17 QR 문자열과 재측정 사유(Jira DT-23): QR은 `운송장번호/도착지/가로/세로/높이/무게/취급` (예 `202612150007/A/42.0/28.0/16.0/3.2/F`), 취급 `N` 없음·`F` 깨짐 주의·`T` 눕힘 금지·`FT` 둘 다, 크기는 긴 변이 가로. 재측정 사유는 `QR_UNREADABLE`, `MULTIPLE_BOXES`, `MEASURE_FAILED`(크기를 잴 수 없음), `SIZE_MISMATCH`(규격과 1.0cm 넘게 다름, 임시값). `SIZE_MISMATCH`는 한 번만 재측정하고 두 번째도 비슷하면 `OK`. QR 정보는 백엔드가 `POST /shipments`로 미리 등록한다.
   - 2026-12-15 확인: ToP 논문(arXiv 2504.04421, IJRR) 코드는 공개되지 않았다. 같은 연구실의 JPack `PCT-full`에 MCTS 옵션만 있고 구현은 없다. 그래서 대체안(PCT + 순서 탐색)으로 간다.
 - 2026-12-15 사전학습 모델: RoboBPP `PCT-occupancy.pt` (실제 택배 데이터, 1칸 = 1cm, 수평 회전 2방향 + 안정성 검사). 상자 10개 × 20세트 실험에서 PCT + 순서 탐색이 세 모드 모두 휴리스틱보다 나음 (`src/algorithm/README.md` 측정 결과). PCT를 순서 탐색 없이 한 번만 쓰면 휴리스틱보다 나빴음.
 - 2026-12-15 cm → PCT 격자: 1칸 = 1cm, 크기는 올림. 상자 사이에 1cm 미만 틈이 생길 수 있음.
