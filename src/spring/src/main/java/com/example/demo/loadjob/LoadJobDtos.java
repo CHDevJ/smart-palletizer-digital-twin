@@ -23,6 +23,17 @@ public final class LoadJobDtos {
             Long palletTypeId) {
     }
 
+    public record ConfirmRequest(@NotNull Long planId, String confirmedBy, String memo) {
+    }
+
+    public record ConfirmResult(
+            Long loadJobId,
+            LoadJobStatus status,
+            Long confirmedPlanId,
+            Long executionId,
+            OffsetDateTime confirmedAt) {
+    }
+
     public record LoadJobSummary(
             Long loadJobId,
             Long destinationId,

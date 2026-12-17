@@ -7,6 +7,7 @@ import com.example.demo.algorithm.AlgorithmException;
 import com.example.demo.algorithm.PlanMapper;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.LoadJob;
+import com.example.demo.domain.LoadJobStatus;
 import com.example.demo.repository.BoxRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.repository.PlanRepository;
@@ -94,6 +95,7 @@ public class PlanningWorker {
 
     private Optional<LoadJob> currentJob(long loadJobId, int requestNo) {
         return loadJobRepository.findById(loadJobId)
-                .filter(job -> job.getPlanRequestNo() == requestNo);
+                .filter(job -> job.getPlanRequestNo() == requestNo)
+                .filter(job -> job.getStatus() == LoadJobStatus.PLANNING); // cancelled while planning
     }
 }

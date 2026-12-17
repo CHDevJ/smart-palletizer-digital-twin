@@ -129,7 +129,7 @@ class PlanFlowTest {
     }
 
     /** One plan per requested mode; boxes in a 10cm grid, each at its own corner. */
-    private static AlgorithmDtos.PlanResponse fakeResponse(PlanRequest request) {
+    static AlgorithmDtos.PlanResponse fakeResponse(PlanRequest request) {
         List<AlgorithmDtos.Plan> plans = new ArrayList<>();
         for (String mode : request.modes()) {
             List<AlgorithmDtos.Placement> placements = new ArrayList<>();

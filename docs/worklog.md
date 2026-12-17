@@ -68,6 +68,12 @@
   - `POST`: `bufferCapacity`를 빼면 10. 같은 코드면 409 `DUPLICATE_CODE`, 없는 팔레트 규격이면 404 `PALLET_TYPE_NOT_FOUND`
   - `PATCH`: 보낸 필드만 바꿈(이름·버퍼 용량·팔레트 규격·사용 여부)
   - 아직 안 한 것: `active: false`여도 측정값·가상 박스를 그대로 받음. 버퍼 용량을 줄여도 다음 상자가 들어올 때 적재 작업이 생김
+- Spring 적재안 확정·적재 작업 취소 API (Jira DT-28)
+  - `POST /load-jobs/{id}/confirm` {planId}: `PLANNED`일 때만 확정, 실행(`READY`)을 만들고 `confirmedAt` 저장. 다른 작업의 적재안이면 400 `PLAN_NOT_IN_JOB`, 이미 확정·취소면 409 `PLAN_ALREADY_CONFIRMED`, 계산 중·계산 실패면 409 `PLANS_NOT_READY`
+  - `POST /load-jobs/{id}/cancel`: 실행 시작 전(`PLANNING`~`CONFIRMED`, 실행 `READY`)이면 상자를 버퍼로 되돌리고 `CANCELLED`, 만들어 둔 실행은 지움. 시작 후면 409 `EXECUTION_IN_PROGRESS`. 두 번 취소해도 200
+  - 계산 중에 취소하면 알고리즘 결과를 저장하지 않음(`PlanningWorker`가 `PLANNING` 상태일 때만 저장)
+  - 확정·취소가 동시에 와도 하나씩 처리되도록 적재 작업 행을 잠금
+  - 아직 안 한 것: `confirmedBy`·`memo` 저장, 언리얼 WebSocket `execution.assign`·`execution.cancel` 전송(WebSocket 서버 작업에서). 취소로 버퍼가 다시 차도 다음 상자가 들어올 때 적재 작업이 생김
 - Spring QR 정보·상자 측정 API (Jira DT-27)
   - API: `POST/GET /shipments`, `GET /shipments/{trackingNo}`, `POST /boxes/measurements`, `GET /boxes`, `GET /boxes/{boxId}` (`/api/v1` 아래)
   - `POST /shipments`는 한 건이라도 오류면 전체를 저장하지 않음. 같은 요청 안의 중복 운송장번호도 `DUPLICATE_TRACKING_NO`
