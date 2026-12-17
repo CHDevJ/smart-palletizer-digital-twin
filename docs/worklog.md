@@ -61,3 +61,11 @@
   - `GET /load-jobs/{id}/plans` 응답에 명세에 없는 `status`, `planErrorCode`를 추가(SSE 전까지 웹이 상태를 확인하는 용도)
   - 가상 박스 생성 `POST /api/v1/dev/virtual-boxes` {destinationCode, count, seed, mismatchRate}: QR 정보와 측정값을 만들어 버퍼에 넣음. 크기는 우체국 택배 상자 1~6호(박스 5종 확정 전 임시), 측정 오차 ±0.3cm, mismatchRate(기본 0.1) 비율로 한 변이 3~6cm 다름, FRAGILE 10%. 같은 시드면 같은 상자. `dt.dev-tools.enabled=false`로 끌 수 있음
   - 로컬 확인: 알고리즘 서버(휴리스틱) + PostgreSQL에서 가상 박스 10개 → 적재 작업 자동 생성 → A·B·C안 저장, 모든 상자가 110×110 안에 있음. 알고리즘 서버를 끄면 `ALGORITHM_UNAVAILABLE`로 실패 처리
+
+## 2026-12-17
+- Spring 적재안 확정·적재 작업 취소 API (Jira DT-28)
+  - `POST /load-jobs/{id}/confirm` {planId}: `PLANNED`일 때만 확정, 실행(`READY`)을 만들고 `confirmedAt` 저장. 다른 작업의 적재안이면 400 `PLAN_NOT_IN_JOB`, 이미 확정·취소면 409 `PLAN_ALREADY_CONFIRMED`, 계산 중·계산 실패면 409 `PLANS_NOT_READY`
+  - `POST /load-jobs/{id}/cancel`: 실행 시작 전(`PLANNING`~`CONFIRMED`, 실행 `READY`)이면 상자를 버퍼로 되돌리고 `CANCELLED`, 만들어 둔 실행은 지움. 시작 후면 409 `EXECUTION_IN_PROGRESS`. 두 번 취소해도 200
+  - 계산 중에 취소하면 알고리즘 결과를 저장하지 않음(`PlanningWorker`가 `PLANNING` 상태일 때만 저장)
+  - 확정·취소가 동시에 와도 하나씩 처리되도록 적재 작업 행을 잠금
+  - 아직 안 한 것: `confirmedBy`·`memo` 저장, 언리얼 WebSocket `execution.assign`·`execution.cancel` 전송(WebSocket 서버 작업에서). 취소로 버퍼가 다시 차도 다음 상자가 들어올 때 적재 작업이 생김

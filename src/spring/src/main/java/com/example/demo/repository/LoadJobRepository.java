@@ -8,9 +8,17 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+
 import java.util.List;
+import java.util.Optional;
 
 public interface LoadJobRepository extends JpaRepository<LoadJob, Long> {
+
+    /** Row lock so confirm and cancel on the same job run one at a time. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<LoadJob> findWithLockById(Long id);
 
     List<LoadJob> findByDestinationIdOrderByCreatedAtDesc(Long destinationId);
 
