@@ -1,5 +1,5 @@
 package com.example.demo.domain;
 
 public enum MeasurementStatus {
-    OK, REMEASURE
+    OK, REMEASURE, REJECT
 }

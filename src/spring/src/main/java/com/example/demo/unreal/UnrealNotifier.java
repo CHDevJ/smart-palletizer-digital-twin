@@ -2,6 +2,7 @@ package com.example.demo.unreal;
 
 import com.example.demo.common.ApiDtos.Vec3CmDto;
 import com.example.demo.domain.Box;
+import com.example.demo.domain.Destination;
 import com.example.demo.domain.Execution;
 import com.example.demo.domain.LoadJob;
 import com.example.demo.domain.Plan;
@@ -46,9 +47,11 @@ public class UnrealNotifier {
 
     public void boxSpawned(Box box) {
         SizeCm size = box.getMeasured() != null ? box.getMeasured() : box.getNominal();
-        publish("box.spawn", new BoxSpawn(box.getId(), box.getTrackingNo(), box.getDestination().getId(),
-                box.getDestination().getCode(), box.getMeshCode(),
-                new Vec3CmDto(size.getW(), size.getD(), size.getH()), box.getStatus(), box.getReason()));
+        Destination destination = box.getDestination(); // null for REJECTED
+        publish("box.spawn", new BoxSpawn(box.getId(), box.getTrackingNo(),
+                destination == null ? null : destination.getId(), destination == null ? null : destination.getCode(),
+                box.getMeshCode(), size == null ? null : new Vec3CmDto(size.getW(), size.getD(), size.getH()),
+                box.getStatus(), box.getReason()));
     }
 
     public void plansReady(LoadJob job, List<Plan> plans) {

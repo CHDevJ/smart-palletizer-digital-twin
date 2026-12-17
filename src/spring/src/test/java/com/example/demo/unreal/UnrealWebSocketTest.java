@@ -187,6 +187,19 @@ class UnrealWebSocketTest {
         assertThat(boxRepository.countByDestinationIdAndStatus(w3.getId(), BoxStatus.ASSIGNED)).isZero();
     }
 
+    @Test
+    void rejectedBoxIsSpawnedWithoutDestination() throws Exception {
+        MvcTestResult rejected = mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECT\",\"measuredAt\":\"2026-12-17T10:00:00+09:00\"}").exchange();
+        assertThat(rejected).hasStatus(201);
+        long boxId = ((Number) JsonPath.read(rejected.getResponse().getContentAsString(), "$.boxId")).longValue();
+        JsonNode spawn = find(m -> type(m, "box.spawn") && m.at("/data/boxId").asLong() == boxId).orElseThrow();
+        assertThat(spawn.at("/data/status").asString()).isEqualTo("REJECTED");
+        assertThat(spawn.at("/data/reason").asString()).isEqualTo("QR_UNREADABLE");
+        assertThat(spawn.at("/data/destinationId").isNull()).isTrue();
+        assertThat(spawn.at("/data/sizeCm").isNull()).isTrue();
+    }
+
     /** Sends one Unreal message and returns the ack for it. */
     private JsonNode receive(String type, String data) throws Exception {
         String msgId = "ue-test-" + (++ueSeq);

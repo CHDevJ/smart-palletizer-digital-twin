@@ -14,6 +14,7 @@ import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.ColumnDefault;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -22,7 +23,8 @@ import java.time.OffsetDateTime;
 
 /**
  * One vision measurement of a physical box (POST /boxes/measurements).
- * REMEASURE results are stored too; only OK boxes enter the buffer.
+ * REMEASURE and REJECT results are stored too; only OK boxes enter the buffer.
+ * REJECT (QR unreadable) boxes have no shipment, destination or nominal size.
  * Weight, handling and contents come from the linked {@link Shipment}.
  */
 @Entity
@@ -38,13 +40,14 @@ public class Box {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** Null when the QR could not be read (status REMEASURE, reason QR_UNREADABLE). */
+    /** Null when the QR could not be read (status REJECTED, reason QR_UNREADABLE). */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "tracking_no")
     private Shipment shipment;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "destination_id", nullable = false)
+    /** Null for REJECTED boxes. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "destination_id")
     private Destination destination;
 
     @Enumerated(EnumType.STRING)
@@ -55,11 +58,11 @@ public class Box {
     @Column(length = 20)
     private RemeasureReason reason;
 
-    /** Declared size sent by vision (read from QR). */
+    /** Declared size sent by vision (read from QR). Null for REJECTED boxes. */
     @Embedded
-    @AttributeOverride(name = "w", column = @Column(name = "nominal_w", nullable = false, precision = 5, scale = 1))
-    @AttributeOverride(name = "d", column = @Column(name = "nominal_d", nullable = false, precision = 5, scale = 1))
-    @AttributeOverride(name = "h", column = @Column(name = "nominal_h", nullable = false, precision = 5, scale = 1))
+    @AttributeOverride(name = "w", column = @Column(name = "nominal_w", precision = 5, scale = 1))
+    @AttributeOverride(name = "d", column = @Column(name = "nominal_d", precision = 5, scale = 1))
+    @AttributeOverride(name = "h", column = @Column(name = "nominal_h", precision = 5, scale = 1))
     private SizeCm nominal;
 
     /** Measured size, required when OK. Used for loading. */
@@ -80,6 +83,14 @@ public class Box {
     @Column(name = "measured_at", nullable = false)
     private OffsetDateTime measuredAt;
 
+    /** REMEASURE results received for this box. The MAX_REMEASURES-th one makes it REJECTED. */
+    @ColumnDefault("0") // lets ddl-auto=update add the column to a table that already has rows
+    @Column(name = "remeasure_count", nullable = false)
+    private int remeasureCount;
+
+    /** Remeasured this many times -> defect (12-17 meeting). */
+    public static final int MAX_REMEASURES = 2;
+
     public Box(Shipment shipment, Destination destination, MeasurementStatus measurementStatus,
                RemeasureReason reason, SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
         this.shipment = shipment;
@@ -90,8 +101,19 @@ public class Box {
     public void remeasure(Destination destination, MeasurementStatus measurementStatus, RemeasureReason reason,
                           SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
         this.destination = destination;
-        this.status = measurementStatus == MeasurementStatus.OK ? BoxStatus.BUFFERED : BoxStatus.REMEASURE_WAITING;
-        this.reason = measurementStatus == MeasurementStatus.OK ? null : reason;
+        this.status = switch (measurementStatus) {
+            case OK -> BoxStatus.BUFFERED;
+            case REMEASURE -> BoxStatus.REMEASURE_WAITING;
+            case REJECT -> BoxStatus.REJECTED;
+        };
+        this.reason = switch (measurementStatus) {
+            case OK -> null;
+            case REMEASURE -> reason;
+            case REJECT -> RemeasureReason.QR_UNREADABLE;
+        };
+        if (measurementStatus == MeasurementStatus.REMEASURE && ++remeasureCount >= MAX_REMEASURES) {
+            this.status = BoxStatus.REJECTED; // keeps the last remeasure reason
+        }
         this.nominal = nominal;
         this.measured = measured;
         this.measuredAt = measuredAt;

@@ -12,6 +12,7 @@ import com.example.demo.domain.BoxStatus;
 import com.example.demo.domain.Destination;
 import com.example.demo.domain.LoadJob;
 import com.example.demo.domain.MeasurementStatus;
+import com.example.demo.domain.RemeasureReason;
 import com.example.demo.domain.PalletType;
 import com.example.demo.domain.Shipment;
 import com.example.demo.repository.BoxRepository;
@@ -47,9 +48,17 @@ public class BoxService {
     // shortcut: no 409 BUFFER_FULL; a full buffer always starts a new load job. Add it once one pallet per destination is enforced.
     @Transactional
     public Measured measure(MeasurementCreate req) {
+        if (req.status() == MeasurementStatus.REJECT) {
+            return reject(req);
+        }
         if (req.status() == MeasurementStatus.OK && (req.measuredCm() == null || req.trackingNo() == null)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
-                    "OK 판정이면 trackingNo와 measuredCm이 필요합니다.", null);
+            throw invalid("OK 판정이면 trackingNo와 measuredCm이 필요합니다.");
+        }
+        if (req.destinationCode() == null || req.destinationCode().isBlank() || req.nominalCm() == null) {
+            throw invalid("REJECT가 아니면 destinationCode와 nominalCm이 필요합니다.");
+        }
+        if (req.reason() == RemeasureReason.QR_UNREADABLE) {
+            throw invalid("QR을 못 읽은 상자는 REJECT로 보냅니다.");
         }
         Destination destination = shipmentService.destinationByCode(req.destinationCode());
 
@@ -85,6 +94,28 @@ public class BoxService {
         }
         Long loadJobId = boxIntakeService.receive(box).map(LoadJob::getId).orElse(null);
         return new Measured(result(box, loadJobId), true);
+    }
+
+    /** QR unreadable: nothing links this box to a shipment or destination, so it is kept as its own record. */
+    private Measured reject(MeasurementCreate req) {
+        if (req.trackingNo() != null) {
+            throw invalid("REJECT는 QR을 못 읽은 상자라서 trackingNo를 보내지 않습니다.");
+        }
+        if (req.reason() != null && req.reason() != RemeasureReason.QR_UNREADABLE) {
+            throw invalid("REJECT의 사유는 QR_UNREADABLE만 됩니다.");
+        }
+        if (req.measuredCm() != null && !req.measuredCm().isPositive()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DIMENSIONS", "상자 크기가 0 이하입니다.",
+                    Map.of("sizeCm", req.measuredCm()));
+        }
+        Box box = new Box(null, null, MeasurementStatus.REJECT, RemeasureReason.QR_UNREADABLE, null,
+                req.measuredCm() == null ? null : req.measuredCm().toEntity(), req.measuredAt());
+        boxIntakeService.receive(box);
+        return new Measured(new MeasurementResult(box.getId(), null, box.getStatus(), null, null, null), true);
+    }
+
+    private static ApiException invalid(String message) {
+        return new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message, null);
     }
 
     private static void checkDimensions(MeasurementCreate req, PalletType pallet) {

@@ -8,7 +8,6 @@ import com.example.demo.domain.MeasurementStatus;
 import com.example.demo.domain.RemeasureReason;
 import com.example.demo.shipment.ShipmentDtos;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -21,10 +20,11 @@ public final class BoxDtos {
     private BoxDtos() {
     }
 
+    /** destinationCode and nominalCm are required unless status is REJECT (QR unreadable). */
     public record MeasurementCreate(
             @Pattern(regexp = ShipmentDtos.TRACKING_NO_PATTERN) String trackingNo,
-            @NotBlank String destinationCode,
-            @NotNull @Valid SizeCmDto nominalCm,
+            String destinationCode,
+            @Valid SizeCmDto nominalCm,
             @Valid SizeCmDto measuredCm,
             @NotNull MeasurementStatus status,
             RemeasureReason reason,
@@ -61,8 +61,10 @@ public final class BoxDtos {
 
         static BoxView of(Box box) {
             var shipment = box.getShipment();
-            return new BoxView(box.getId(), box.getTrackingNo(), box.getDestination().getId(),
-                    box.getDestination().getCode(), box.getStatus(), box.getReason(),
+            var destination = box.getDestination();
+            return new BoxView(box.getId(), box.getTrackingNo(),
+                    destination == null ? null : destination.getId(),
+                    destination == null ? null : destination.getCode(), box.getStatus(), box.getReason(),
                     SizeCmDto.of(box.getNominal()), SizeCmDto.of(box.getMeasured()),
                     shipment == null ? null : shipment.getWeightKg(),
                     shipment == null ? List.of() : shipment.getHandling().stream().sorted().toList(),

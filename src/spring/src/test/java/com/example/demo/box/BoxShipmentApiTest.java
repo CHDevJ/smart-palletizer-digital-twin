@@ -67,6 +67,19 @@ class BoxShipmentApiTest {
         assertThat(post("/api/v1/boxes/measurements", ok)).hasStatus(HttpStatus.OK)
                 .bodyJson().extractingPath("$.boxId").isEqualTo(boxId);
 
+        // second REMEASURE of the same box -> REJECTED (defect); later measurements do not revive it
+        String again = measurement("\"999900000077\"", "REMEASURE", "null", "\"MULTIPLE_BOXES\"");
+        assertThat(post("/api/v1/boxes/measurements", again)).bodyJson().extractingPath("$.status")
+                .isEqualTo("REMEASURE_WAITING");
+        MvcTestResult twice = post("/api/v1/boxes/measurements", again);
+        assertThat(twice).hasStatus(HttpStatus.CREATED).bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
+        assertThat(post("/api/v1/boxes/measurements", measurement("\"999900000077\"", "OK",
+                "{\"w\":42,\"d\":28,\"h\":16}", "null"))).hasStatus(HttpStatus.OK)
+                .bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
+        int twiceId = JsonPath.read(twice.getResponse().getContentAsString(), "$.boxId");
+        assertThat(mvc.get().uri("/api/v1/boxes/{id}", twiceId).exchange())
+                .bodyJson().extractingPath("$.reason").isEqualTo("MULTIPLE_BOXES");
+
         MvcTestResult box = mvc.get().uri("/api/v1/boxes/{id}", boxId).exchange();
         assertThat(box).hasStatusOk();
         assertThat(box).bodyJson().extractingPath("$.weightKg").isEqualTo(3.2);
@@ -85,11 +98,31 @@ class BoxShipmentApiTest {
         assertThat(mvc.get().uri("/api/v1/boxes/{id}", 999999).exchange()).hasStatus(HttpStatus.NOT_FOUND)
                 .bodyJson().extractingPath("$.error.code").isEqualTo("BOX_NOT_FOUND");
 
-        // QR unreadable: stored without tracking number
+        // QR unreadable: REJECT, stored without tracking number, destination or nominal size
         assertThat(post("/api/v1/boxes/measurements", measurement("null", "REMEASURE", "null", "\"QR_UNREADABLE\"")))
-                .hasStatus(HttpStatus.CREATED).bodyJson().extractingPath("$.trackingNo").isNull();
-        assertThat(mvc.get().uri("/api/v1/boxes?status=REMEASURE_WAITING").exchange())
-                .bodyJson().extractingPath("$.total").isEqualTo(1);
+                .hasStatus(HttpStatus.BAD_REQUEST).bodyJson().extractingPath("$.error.code").isEqualTo("VALIDATION_ERROR");
+        assertThat(post("/api/v1/boxes/measurements", measurement("\"999900000099\"", "REJECT", "null", "null")))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(post("/api/v1/boxes/measurements", measurement("null", "REJECT", "null", "\"MULTIPLE_BOXES\"")))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(post("/api/v1/boxes/measurements", "{\"destinationCode\":\"C\",\"status\":\"REMEASURE\","
+                + "\"reason\":\"MEASURE_FAILED\",\"measuredAt\":\"2026-12-17T10:00:00+09:00\"}"))
+                .hasStatus(HttpStatus.BAD_REQUEST).bodyJson().extractingPath("$.error.code").isEqualTo("VALIDATION_ERROR");
+        MvcTestResult rejected = post("/api/v1/boxes/measurements", "{\"status\":\"REJECT\","
+                + "\"measuredCm\":{\"w\":30,\"d\":20,\"h\":10},\"measuredAt\":\"2026-12-17T10:00:00+09:00\"}");
+        assertThat(rejected).hasStatus(HttpStatus.CREATED);
+        assertThat(rejected).bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
+        assertThat(rejected).bodyJson().extractingPath("$.destinationId").isNull();
+        assertThat(rejected).bodyJson().extractingPath("$.buffer").isNull();
+        long rejectedId = ((Number) JsonPath.read(rejected.getResponse().getContentAsString(), "$.boxId")).longValue();
+        MvcTestResult rejectedView = mvc.get().uri("/api/v1/boxes/{id}", rejectedId).exchange();
+        assertThat(rejectedView).bodyJson().extractingPath("$.reason").isEqualTo("QR_UNREADABLE");
+        assertThat(rejectedView).bodyJson().extractingPath("$.destinationCode").isNull();
+        assertThat(rejectedView).bodyJson().extractingPath("$.nominalCm").isNull();
+        assertThat(mvc.get().uri("/api/v1/boxes?status=REJECTED").exchange())
+                .bodyJson().extractingPath("$.items[0].boxId").isEqualTo((int) rejectedId);
+        assertThat(post("/api/v1/boxes/measurements", "{\"status\":\"REJECT\",\"measuredAt\":\"2026-12-17T10:00:00+09:00\"}"))
+                .hasStatus(HttpStatus.CREATED); // a second unreadable box is a separate record
 
         // 9 more OK boxes (no QR info registered) fill the buffer of 10 and create a load job
         MvcTestResult last = null;
