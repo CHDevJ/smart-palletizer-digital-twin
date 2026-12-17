@@ -27,7 +27,7 @@ import static org.mockito.Mockito.when;
 /** Virtual boxes -> buffer full -> load job -> algorithm server (mocked) -> plans A/B/C. */
 @SpringBootTest
 @AutoConfigureMockMvc
-class PlanFlowTest {
+public class PlanFlowTest {
 
     @Autowired MockMvcTester mvc;
     @Autowired LoadJobRepository loadJobRepository;
@@ -129,7 +129,7 @@ class PlanFlowTest {
     }
 
     /** One plan per requested mode; boxes in a 10cm grid, each at its own corner. */
-    static AlgorithmDtos.PlanResponse fakeResponse(PlanRequest request) {
+    public static AlgorithmDtos.PlanResponse fakeResponse(PlanRequest request) {
         List<AlgorithmDtos.Plan> plans = new ArrayList<>();
         for (String mode : request.modes()) {
             List<AlgorithmDtos.Placement> placements = new ArrayList<>();

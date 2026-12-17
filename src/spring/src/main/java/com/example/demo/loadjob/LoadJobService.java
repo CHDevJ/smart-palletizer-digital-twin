@@ -25,6 +25,7 @@ import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.repository.PalletTypeRepository;
 import com.example.demo.repository.PlanRepository;
+import com.example.demo.unreal.UnrealNotifier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -52,6 +53,7 @@ public class LoadJobService {
     private final ExecutionRepository executionRepository;
     private final PlanRepository planRepository;
     private final PlanService planService;
+    private final UnrealNotifier unrealNotifier;
 
     @Transactional
     public LoadJobDetail createManual(CreateLoadJobRequest request) {
@@ -103,7 +105,7 @@ public class LoadJobService {
         return picked;
     }
 
-    // shortcut: confirmedBy/memo are not stored and Unreal is not notified (execution.assign); add with the WebSocket server.
+    // shortcut: confirmedBy/memo are not stored; add when the web shows who confirmed.
     @Transactional
     public ConfirmResult confirm(long loadJobId, ConfirmRequest request) {
         LoadJob job = findForUpdate(loadJobId);
@@ -124,11 +126,11 @@ public class LoadJobService {
         }
         job.confirm(plan);
         Execution execution = executionRepository.save(new Execution(job, plan));
+        unrealNotifier.confirmed(execution);
         return new ConfirmResult(job.getId(), job.getStatus(), plan.getId(), execution.getId(), job.getConfirmedAt());
     }
 
     /** Before execution starts: boxes go back to the buffer. Cancelling twice returns the same result. */
-    // shortcut: Unreal is not notified (execution.cancel); add with the WebSocket server.
     @Transactional
     public LoadJobSummary cancel(long loadJobId) {
         LoadJob job = findForUpdate(loadJobId);
@@ -147,6 +149,7 @@ public class LoadJobService {
                     "실행이 이미 시작된 적재 작업은 취소할 수 없습니다.", statusDetails(job));
         }
         execution.ifPresent(executionRepository::delete);
+        unrealNotifier.cancelled(job.getId(), execution.map(Execution::getId).orElse(null));
         boxRepository.findByLoadJobIdOrderByIdAsc(job.getId()).forEach(Box::releaseToBuffer);
         job.getBoxes().clear();
         job.changeStatus(LoadJobStatus.CANCELLED);

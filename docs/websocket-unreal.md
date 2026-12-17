@@ -2,6 +2,19 @@
 
 언리얼과 Spring 백엔드는 WebSocket 연결 하나로 통신한다. 백엔드는 적재안이 확정되는 즉시 작업 지시를 보내고, 언리얼은 같은 연결로 상자마다 결과를 보고한다. 로봇 제어(OPC UA)는 언리얼 내부의 일이다. 웹은 이 연결을 쓰지 않고 REST + SSE(`openapi.yaml`의 `/stream`)를 쓴다.
 
+## 구현 상태 (2026-12-17, Jira DT-31)
+- 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel` 보내기. `hello`(끝나지 않은 실행의 `execution.assign` 다시 보냄), `execution.started`, `step.result`, `execution.completed` 처리. 받은 메시지마다 `ack`
+- `ack`만 하고 처리 안 함: `state.snapshot`, `pallet.swapped`
+- 아직 없음: `control`, `pallet.swap.request`(보낼 API가 없음), 서버의 5초 재전송과 15초 ping, 언리얼 연결 여러 개(마지막 연결 하나만 씀)
+- 언리얼이 연결돼 있지 않을 때 생긴 메시지는 버린다. 다시 연결하면 `hello`로 실행 지시만 다시 받는다
+- `robotId`는 `hello`의 `robots`에서 도착지별로 기억한다. 없으면 `null`
+- `meshCode`는 아직 정하는 곳이 없어서 `null`
+- 같은 `boxId`로 `box.spawn`이 두 번 올 수 있다(`REMEASURE` 뒤 `OK`로 다시 재면 같은 상자를 덮어씀). 두 번째는 갱신으로 처리한다
+- 다시 연결할 때 `hello`의 `runningExecutionId`, `lastReportedSeq`는 아직 쓰지 않는다. 진행 중이던 실행도 `execution.assign` 전체를 다시 보낸다. 이미 보고한 `seq`를 다시 보내면 `ok: false`, `STEP_ALREADY_REPORTED`가 오므로 언리얼은 이를 성공으로 보거나 보고한 `seq`를 건너뛴다. `execution.started`, `execution.completed`를 다시 보내면 `ok: true`
+- `execution.completed`가 오면 보고되지 않은 상자도 `FAILED`로 바꾼다
+- `step.result`의 `SKIPPED` 상자는 `FAILED`와 같이 상자 상태를 `FAILED`로 바꾼다(팔레트에 올라가지 않았으므로)
+- `ack` 오류 코드: `BAD_MESSAGE`, `UNKNOWN_TYPE`, `EXECUTION_NOT_FOUND`, `EXECUTION_NOT_READY`, `EXECUTION_NOT_RUNNING`, `STEP_ALREADY_REPORTED`, `STEP_NOT_IN_PLAN`, `BOX_MISMATCH`, `INTERNAL_ERROR`. `message`는 영어
+
 ## 연결 규칙
 | 항목 | 규칙 |
 |---|---|

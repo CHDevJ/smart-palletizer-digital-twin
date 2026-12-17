@@ -7,10 +7,12 @@ import com.example.demo.algorithm.AlgorithmException;
 import com.example.demo.algorithm.PlanMapper;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.LoadJob;
+import com.example.demo.domain.Plan;
 import com.example.demo.domain.LoadJobStatus;
 import com.example.demo.repository.BoxRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.repository.PlanRepository;
+import com.example.demo.unreal.UnrealNotifier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
@@ -19,6 +21,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -35,15 +38,18 @@ public class PlanningWorker {
     private final BoxRepository boxRepository;
     private final PlanRepository planRepository;
     private final AlgorithmClient algorithmClient;
+    private final UnrealNotifier unrealNotifier;
     private final TransactionTemplate tx;
 
     public PlanningWorker(LoadJobRepository loadJobRepository, BoxRepository boxRepository,
                           PlanRepository planRepository, AlgorithmClient algorithmClient,
+                          UnrealNotifier unrealNotifier,
                           PlatformTransactionManager transactionManager) {
         this.loadJobRepository = loadJobRepository;
         this.boxRepository = boxRepository;
         this.planRepository = planRepository;
         this.algorithmClient = algorithmClient;
+        this.unrealNotifier = unrealNotifier;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -72,10 +78,12 @@ public class PlanningWorker {
         try {
             tx.executeWithoutResult(status -> currentJob(loadJobId, requestNo).ifPresent(job -> {
                 List<Box> boxes = boxRepository.findByLoadJobIdOrderByIdAsc(loadJobId);
+                List<Plan> plans = new ArrayList<>();
                 for (var source : response.plans()) {
-                    planRepository.save(PlanMapper.toPlan(job, boxes, source));
+                    plans.add(planRepository.save(PlanMapper.toPlan(job, boxes, source)));
                 }
                 job.planSucceeded();
+                unrealNotifier.plansReady(job, plans);
                 log.info("Load job {} planned: {} plans", loadJobId, response.plans().size());
             }));
         } catch (AlgorithmException e) {

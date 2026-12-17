@@ -6,6 +6,7 @@ import com.example.demo.domain.Destination;
 import com.example.demo.domain.LoadJob;
 import com.example.demo.loadjob.LoadJobService;
 import com.example.demo.repository.BoxRepository;
+import com.example.demo.unreal.UnrealNotifier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,11 +25,13 @@ public class BoxIntakeService {
 
     private final BoxRepository boxRepository;
     private final LoadJobService loadJobService;
+    private final UnrealNotifier unrealNotifier;
 
     /** @return the load job created because this box filled the buffer, if any */
     @Transactional
     public Optional<LoadJob> receive(Box box) {
         boxRepository.save(box);
+        unrealNotifier.boxSpawned(box);
         if (box.getStatus() != BoxStatus.BUFFERED) {
             return Optional.empty();
         }

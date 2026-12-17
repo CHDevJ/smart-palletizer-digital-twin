@@ -19,7 +19,7 @@ public final class ExecutionDtos {
     /** failed includes SKIPPED, so done + failed reaches total when the run ends. */
     public record Progress(long done, long failed, int total) {
 
-        static Progress of(Execution e) {
+        public static Progress of(Execution e) {
             long done = e.getSteps().stream().filter(s -> s.getResult() == StepResult.PLACED).count();
             return new Progress(done, e.getSteps().size() - done, e.getPlan().getPlacements().size());
         }
