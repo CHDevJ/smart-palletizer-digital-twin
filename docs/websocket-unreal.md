@@ -108,7 +108,7 @@
   }
 }
 ```
-`boxId`는 비전 라인의 상자와 적재안의 상자를 같은 상자로 맞추는 번호다. `REMEASURE_WAITING` 상자도 보내고, 언리얼은 `reason`(`MULTIPLE_BOXES`, `MEASURE_FAILED`, `SIZE_MISMATCH`)을 보고 재측정 라인으로 보내거나 경고로 표시한다. 불량(`REJECTED`) 상자도 보낸다. QR을 못 읽었으면 `reason`이 `QR_UNREADABLE`, 재측정이 2번이면 마지막 재측정 사유다. QR을 못 읽은 상자는 `trackingNo`, `destinationId`, `destinationCode`가 null이고, 크기를 못 쟀으면 `sizeCm`도 null이다(2026-12-17, DT-32).
+`boxId`는 비전 라인의 상자와 적재안의 상자를 같은 상자로 맞추는 번호다. `REMEASURE_WAITING` 상자도 보내고, 언리얼은 `reason`(`MEASURE_FAILED`, `SIZE_MISMATCH`)을 보고 재측정 라인으로 보내거나 경고로 표시한다. 불량(`REJECTED`) 상자도 보낸다. `reason`은 `QR_UNREADABLE`, `MEASURE_FAILED`, `SIZE_MISMATCH` 중 하나다. QR을 못 읽은 상자는 `trackingNo`, `destinationId`, `destinationCode`가 null이고, 크기를 못 쟀으면 `sizeCm`도 null이다(2026-12-17, DT-32).
 
 ### plan.preview (백엔드 → 언리얼)
 ```json

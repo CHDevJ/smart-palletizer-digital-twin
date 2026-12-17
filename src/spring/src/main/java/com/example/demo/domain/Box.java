@@ -14,7 +14,6 @@ import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import org.hibernate.annotations.ColumnDefault;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -24,7 +23,8 @@ import java.time.OffsetDateTime;
 /**
  * One vision measurement of a physical box (POST /boxes/measurements).
  * REMEASURE and REJECT results are stored too; only OK boxes enter the buffer.
- * REJECT (QR unreadable) boxes have no shipment, destination or nominal size.
+ * Vision decides REJECT (Vision/docs/judgement-rules.md). A REJECT without QR (QR_UNREADABLE)
+ * has no shipment, destination or nominal size.
  * Weight, handling and contents come from the linked {@link Shipment}.
  */
 @Entity
@@ -83,14 +83,6 @@ public class Box {
     @Column(name = "measured_at", nullable = false)
     private OffsetDateTime measuredAt;
 
-    /** REMEASURE results received for this box. The MAX_REMEASURES-th one makes it REJECTED. */
-    @ColumnDefault("0") // lets ddl-auto=update add the column to a table that already has rows
-    @Column(name = "remeasure_count", nullable = false)
-    private int remeasureCount;
-
-    /** Remeasured this many times -> defect (12-17 meeting). */
-    public static final int MAX_REMEASURES = 2;
-
     public Box(Shipment shipment, Destination destination, MeasurementStatus measurementStatus,
                RemeasureReason reason, SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
         this.shipment = shipment;
@@ -109,11 +101,8 @@ public class Box {
         this.reason = switch (measurementStatus) {
             case OK -> null;
             case REMEASURE -> reason;
-            case REJECT -> RemeasureReason.QR_UNREADABLE;
+            case REJECT -> reason == null ? RemeasureReason.QR_UNREADABLE : reason;
         };
-        if (measurementStatus == MeasurementStatus.REMEASURE && ++remeasureCount >= MAX_REMEASURES) {
-            this.status = BoxStatus.REJECTED; // keeps the last remeasure reason
-        }
         this.nominal = nominal;
         this.measured = measured;
         this.measuredAt = measuredAt;

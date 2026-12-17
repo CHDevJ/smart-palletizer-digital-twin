@@ -95,9 +95,10 @@
   - `execution.started`도 적재 작업 행을 잠가서 웹 취소와 동시에 와도 하나씩 처리
   - 구현 범위와 아직 안 한 것은 `docs/websocket-unreal.md` "구현 상태"
 - Spring 측정 판정 `REJECT` 추가 (Jira DT-32, 12-17 회의)
-  - `REJECT`는 QR을 못 읽었을 때만. 운송장번호·도착지·규격 크기 없이 `REJECTED`(불량)로 저장, 버퍼에 안 넣음, 사유는 `QR_UNREADABLE`
-  - `REMEASURE` + `QR_UNREADABLE`은 400. `REJECT`가 아니면 `destinationCode`·`nominalCm` 필수(검증을 코드로 옮김)
-  - 같은 운송장번호로 `REMEASURE`가 2번 오면 서버가 `REJECTED`로 바꿈(`box.remeasure_count`, 사유는 마지막 재측정 사유)
+  - 판정·재측정 횟수는 비전 규칙(`Vision/docs/judgement-rules.md`, PR #23)을 따름. 서버는 다시 판정하지 않음
+  - QR을 못 읽은 `REJECT`: 운송장번호·도착지·규격 크기 없이 `REJECTED`(불량)로 따로 저장, 사유 `QR_UNREADABLE`
+  - QR을 읽은 `REJECT`(`MEASURE_FAILED`, `SIZE_MISMATCH`): 앞선 재측정 기록을 같은 상자로 덮어써서 `REJECTED`
+  - `REMEASURE` + `QR_UNREADABLE`은 400. QR을 읽었으면 `destinationCode`·`nominalCm` 필수(검증을 코드로 옮김)
   - 언리얼 `box.spawn`은 QR을 못 읽은 `REJECTED` 상자를 도착지 null로 보냄
   - 기존 PostgreSQL DB는 `ddl-auto=update`가 NOT NULL·enum 검사 제약을 풀지 않아서 직접 고쳐야 함:
     `ALTER TABLE box ALTER COLUMN destination_id DROP NOT NULL, ALTER COLUMN nominal_w DROP NOT NULL, ALTER COLUMN nominal_d DROP NOT NULL, ALTER COLUMN nominal_h DROP NOT NULL; ALTER TABLE box DROP CONSTRAINT IF EXISTS box_status_check;`

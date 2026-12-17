@@ -67,18 +67,27 @@ class BoxShipmentApiTest {
         assertThat(post("/api/v1/boxes/measurements", ok)).hasStatus(HttpStatus.OK)
                 .bodyJson().extractingPath("$.boxId").isEqualTo(boxId);
 
-        // second REMEASURE of the same box -> REJECTED (defect); later measurements do not revive it
-        String again = measurement("\"999900000077\"", "REMEASURE", "null", "\"MULTIPLE_BOXES\"");
-        assertThat(post("/api/v1/boxes/measurements", again)).bodyJson().extractingPath("$.status")
-                .isEqualTo("REMEASURE_WAITING");
-        MvcTestResult twice = post("/api/v1/boxes/measurements", again);
-        assertThat(twice).hasStatus(HttpStatus.CREATED).bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
+        // vision decides REJECT (judgement-rules.md): two REMEASUREs with different reasons stay REMEASURE_WAITING,
+        // then a REJECT with the tracking number overwrites the same box; later measurements do not revive it
+        assertThat(post("/api/v1/boxes/measurements", measurement("\"999900000077\"", "REMEASURE", "null",
+                "\"MEASURE_FAILED\""))).bodyJson().extractingPath("$.status").isEqualTo("REMEASURE_WAITING");
+        MvcTestResult second = post("/api/v1/boxes/measurements", measurement("\"999900000077\"", "REMEASURE",
+                "{\"w\":44,\"d\":28,\"h\":16}", "\"SIZE_MISMATCH\""));
+        assertThat(second).bodyJson().extractingPath("$.status").isEqualTo("REMEASURE_WAITING");
+        int twiceId = JsonPath.read(second.getResponse().getContentAsString(), "$.boxId");
+        assertThat(post("/api/v1/boxes/measurements", measurement("\"999900000077\"", "REJECT",
+                "{\"w\":44,\"d\":28,\"h\":16}", "\"QR_UNREADABLE\""))).hasStatus(HttpStatus.BAD_REQUEST);
+        MvcTestResult rejectedByVision = post("/api/v1/boxes/measurements", measurement("\"999900000077\"", "REJECT",
+                "{\"w\":44.6,\"d\":28,\"h\":16}", "\"SIZE_MISMATCH\""));
+        assertThat(rejectedByVision).hasStatus(HttpStatus.CREATED);
+        assertThat(rejectedByVision).bodyJson().extractingPath("$.boxId").isEqualTo(twiceId);
+        assertThat(rejectedByVision).bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
+        assertThat(rejectedByVision).bodyJson().extractingPath("$.destinationId").isNotNull();
         assertThat(post("/api/v1/boxes/measurements", measurement("\"999900000077\"", "OK",
                 "{\"w\":42,\"d\":28,\"h\":16}", "null"))).hasStatus(HttpStatus.OK)
                 .bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
-        int twiceId = JsonPath.read(twice.getResponse().getContentAsString(), "$.boxId");
         assertThat(mvc.get().uri("/api/v1/boxes/{id}", twiceId).exchange())
-                .bodyJson().extractingPath("$.reason").isEqualTo("MULTIPLE_BOXES");
+                .bodyJson().extractingPath("$.reason").isEqualTo("SIZE_MISMATCH");
 
         MvcTestResult box = mvc.get().uri("/api/v1/boxes/{id}", boxId).exchange();
         assertThat(box).hasStatusOk();
