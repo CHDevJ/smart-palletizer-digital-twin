@@ -637,7 +637,7 @@ components:
         nominalCm: { $ref: '#/components/schemas/BoxSizeCm' }
         weightKg: { type: number, minimum: 0, exclusiveMinimum: true, description: 무게 kg. 하중·무게중심 검사에 씀 }
         handling: { type: array, items: { $ref: '#/components/schemas/Handling' }, default: [] }
-        contents: { type: string, description: 내용물. 저장만 함, example: 의류 }
+        contents: { type: string, description: "내용물. 품목 이름을 앞에 적음 (예: 생활건강 (유리컵)). 저장만 함 (Jira DT-23)", example: "생활건강 (유리컵)" }
     Shipment:
       allOf:
         - $ref: '#/components/schemas/ShipmentCreate'
