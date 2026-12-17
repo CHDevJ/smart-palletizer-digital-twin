@@ -62,6 +62,9 @@ public class LoadJob {
      * Incremented on every plan request. A planning run only saves its result
      * if this number is unchanged, so a stale run cannot overwrite a newer one.
      */
+    @Column(name = "confirmed_at")
+    private OffsetDateTime confirmedAt;
+
     @Column(name = "plan_request_no", nullable = false)
     private int planRequestNo;
 
@@ -111,5 +114,6 @@ public class LoadJob {
     public void confirm(Plan plan) {
         this.confirmedPlan = plan;
         this.status = LoadJobStatus.CONFIRMED;
+        this.confirmedAt = OffsetDateTime.now();
     }
 }

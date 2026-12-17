@@ -2,6 +2,8 @@ package com.example.demo.loadjob;
 
 import com.example.demo.common.PageResponse;
 import com.example.demo.domain.LoadJobStatus;
+import com.example.demo.loadjob.LoadJobDtos.ConfirmRequest;
+import com.example.demo.loadjob.LoadJobDtos.ConfirmResult;
 import com.example.demo.loadjob.LoadJobDtos.CreateLoadJobRequest;
 import com.example.demo.loadjob.LoadJobDtos.LoadJobDetail;
 import com.example.demo.loadjob.LoadJobDtos.LoadJobSummary;
@@ -45,5 +47,15 @@ public class LoadJobController {
     @GetMapping("/{loadJobId}")
     public LoadJobDetail get(@PathVariable long loadJobId) {
         return loadJobService.get(loadJobId);
+    }
+
+    @PostMapping("/{loadJobId}/confirm")
+    public ConfirmResult confirm(@PathVariable long loadJobId, @Valid @RequestBody ConfirmRequest request) {
+        return loadJobService.confirm(loadJobId, request);
+    }
+
+    @PostMapping("/{loadJobId}/cancel")
+    public LoadJobSummary cancel(@PathVariable long loadJobId) {
+        return loadJobService.cancel(loadJobId);
     }
 }

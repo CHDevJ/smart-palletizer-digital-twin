@@ -9,7 +9,11 @@ import com.example.demo.domain.Execution;
 import com.example.demo.domain.LoadJob;
 import com.example.demo.domain.LoadJobCreatedBy;
 import com.example.demo.domain.LoadJobStatus;
+import com.example.demo.domain.ExecutionStatus;
 import com.example.demo.domain.PalletType;
+import com.example.demo.domain.Plan;
+import com.example.demo.loadjob.LoadJobDtos.ConfirmRequest;
+import com.example.demo.loadjob.LoadJobDtos.ConfirmResult;
 import com.example.demo.loadjob.LoadJobDtos.CreateLoadJobRequest;
 import com.example.demo.loadjob.LoadJobDtos.LoadJobBox;
 import com.example.demo.loadjob.LoadJobDtos.LoadJobDetail;
@@ -20,6 +24,7 @@ import com.example.demo.repository.DestinationRepository;
 import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.repository.PalletTypeRepository;
+import com.example.demo.repository.PlanRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -45,6 +50,7 @@ public class LoadJobService {
     private final PalletTypeRepository palletTypeRepository;
     private final BoxRepository boxRepository;
     private final ExecutionRepository executionRepository;
+    private final PlanRepository planRepository;
     private final PlanService planService;
 
     @Transactional
@@ -95,6 +101,66 @@ public class LoadJobService {
                     "이 도착지 버퍼에 없는 상자가 있습니다.", Map.of("boxIds", missing.stream().sorted().toList()));
         }
         return picked;
+    }
+
+    // shortcut: confirmedBy/memo are not stored and Unreal is not notified (execution.assign); add with the WebSocket server.
+    @Transactional
+    public ConfirmResult confirm(long loadJobId, ConfirmRequest request) {
+        LoadJob job = findForUpdate(loadJobId);
+        if (job.isConfirmedOrLater()) {
+            throw new ApiException(HttpStatus.CONFLICT, "PLAN_ALREADY_CONFIRMED", "이미 확정되었거나 취소된 적재 작업입니다.",
+                    statusDetails(job));
+        }
+        if (job.getStatus() != LoadJobStatus.PLANNED) {
+            throw new ApiException(HttpStatus.CONFLICT, "PLANS_NOT_READY", "적재안이 아직 준비되지 않았습니다.",
+                    statusDetails(job));
+        }
+        Plan plan = planRepository.findById(request.planId())
+                .orElseThrow(() -> ApiException.notFound("PLAN_NOT_FOUND", "적재안을 찾을 수 없습니다.",
+                        Map.of("planId", request.planId())));
+        if (!plan.getLoadJob().getId().equals(job.getId())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PLAN_NOT_IN_JOB", "이 적재 작업의 적재안이 아닙니다.",
+                    Map.of("loadJobId", loadJobId, "planId", request.planId()));
+        }
+        job.confirm(plan);
+        Execution execution = executionRepository.save(new Execution(job, plan));
+        return new ConfirmResult(job.getId(), job.getStatus(), plan.getId(), execution.getId(), job.getConfirmedAt());
+    }
+
+    /** Before execution starts: boxes go back to the buffer. Cancelling twice returns the same result. */
+    // shortcut: Unreal is not notified (execution.cancel); add with the WebSocket server.
+    @Transactional
+    public LoadJobSummary cancel(long loadJobId) {
+        LoadJob job = findForUpdate(loadJobId);
+        switch (job.getStatus()) {
+            case CANCELLED -> {
+                return summary(job);
+            }
+            case EXECUTING, COMPLETED, FAILED -> throw new ApiException(HttpStatus.CONFLICT,
+                    "EXECUTION_IN_PROGRESS", "실행이 이미 시작된 적재 작업은 취소할 수 없습니다.", statusDetails(job));
+            default -> {
+            }
+        }
+        var execution = executionRepository.findByLoadJobId(job.getId());
+        if (execution.isPresent() && execution.get().getStatus() != ExecutionStatus.READY) {
+            throw new ApiException(HttpStatus.CONFLICT, "EXECUTION_IN_PROGRESS",
+                    "실행이 이미 시작된 적재 작업은 취소할 수 없습니다.", statusDetails(job));
+        }
+        execution.ifPresent(executionRepository::delete);
+        boxRepository.findByLoadJobIdOrderByIdAsc(job.getId()).forEach(Box::releaseToBuffer);
+        job.getBoxes().clear();
+        job.changeStatus(LoadJobStatus.CANCELLED);
+        return summary(job);
+    }
+
+    private LoadJob findForUpdate(long loadJobId) {
+        return loadJobRepository.findWithLockById(loadJobId)
+                .orElseThrow(() -> ApiException.notFound("LOAD_JOB_NOT_FOUND", "적재 작업을 찾을 수 없습니다.",
+                        Map.of("loadJobId", loadJobId)));
+    }
+
+    private static Map<String, Object> statusDetails(LoadJob job) {
+        return Map.of("loadJobId", job.getId(), "status", job.getStatus().name());
     }
 
     @Transactional(readOnly = true)
