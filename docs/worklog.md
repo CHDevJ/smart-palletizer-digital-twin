@@ -61,3 +61,10 @@
   - `GET /load-jobs/{id}/plans` 응답에 명세에 없는 `status`, `planErrorCode`를 추가(SSE 전까지 웹이 상태를 확인하는 용도)
   - 가상 박스 생성 `POST /api/v1/dev/virtual-boxes` {destinationCode, count, seed, mismatchRate}: QR 정보와 측정값을 만들어 버퍼에 넣음. 크기는 우체국 택배 상자 1~6호(박스 5종 확정 전 임시), 측정 오차 ±0.3cm, mismatchRate(기본 0.1) 비율로 한 변이 3~6cm 다름, FRAGILE 10%. 같은 시드면 같은 상자. `dt.dev-tools.enabled=false`로 끌 수 있음
   - 로컬 확인: 알고리즘 서버(휴리스틱) + PostgreSQL에서 가상 박스 10개 → 적재 작업 자동 생성 → A·B·C안 저장, 모든 상자가 110×110 안에 있음. 알고리즘 서버를 끄면 `ALGORITHM_UNAVAILABLE`로 실패 처리
+
+## 2026-12-17
+- Spring 실행 조회 API (Jira DT-30)
+  - `GET /executions?status=&destinationId=&page=&size=`, `GET /executions/{id}` (`/api/v1` 아래). 최신 실행부터
+  - 진행률: `done` = PLACED 단계 수, `failed` = FAILED·SKIPPED 단계 수, `total` = 적재안 배치 수. 실행이 끝나면 done + failed = total
+  - 상세는 적재안 배치 목록(`GET /plans/{id}`의 placements와 같은 형식)과 단계별 결과를 함께 줌
+  - 단계 기록(`ExecutionStep`)은 언리얼 WebSocket 작업에서 채움. 그전까지는 확정 후 `READY` 실행만 보임
