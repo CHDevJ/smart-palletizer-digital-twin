@@ -68,3 +68,12 @@
   - 진행률: `done` = PLACED 단계 수, `failed` = FAILED·SKIPPED 단계 수, `total` = 적재안 배치 수. 실행이 끝나면 done + failed = total
   - 상세는 적재안 배치 목록(`GET /plans/{id}`의 placements와 같은 형식)과 단계별 결과를 함께 줌
   - 단계 기록(`ExecutionStep`)은 언리얼 WebSocket 작업에서 채움. 그전까지는 확정 후 `READY` 실행만 보임
+- Spring QR 정보·상자 측정 API (Jira DT-27)
+  - API: `POST/GET /shipments`, `GET /shipments/{trackingNo}`, `POST /boxes/measurements`, `GET /boxes`, `GET /boxes/{boxId}` (`/api/v1` 아래)
+  - `POST /shipments`는 한 건이라도 오류면 전체를 저장하지 않음. 같은 요청 안의 중복 운송장번호도 `DUPLICATE_TRACKING_NO`
+  - 측정: `REMEASURE` 뒤 같은 운송장번호가 오면 같은 상자(boxId)를 덮어씀. 이미 `OK`면 저장하지 않고 200. `OK`인데 `trackingNo`나 `measuredCm`이 없으면 `VALIDATION_ERROR`
+  - `INVALID_DIMENSIONS`: 0 이하이거나 팔레트 가로·세로(수평 회전 허용)나 적재 높이(135cm)를 넘을 때
+  - QR 정보가 없는 운송장번호는 측정값의 도착지·규격 크기로 QR 정보를 자동 등록(상자와 운송장번호를 잇는 곳이 QR 정보뿐이라서). 이후 같은 번호로 `POST /shipments`하면 409
+  - 비전이 보낸 도착지가 QR 정보와 다르면 QR 정보를 따르고 경고 로그
+  - 재측정 사유에 `MEASURE_FAILED`(크기를 잴 수 없음) 추가, QR 문자열 형식 확정 (Jira DT-23, decisions.md)
+  - 명세와 다른 점: `409 BUFFER_FULL` 없음(버퍼가 차면 항상 새 적재 작업 생성). 다시 보낸 요청(200)의 `loadJobId`는 null
