@@ -152,6 +152,12 @@ class UnrealWebSocketTest {
         assertThat(ok(receive("execution.completed", "{\"executionId\":" + executionId + ",\"result\":\"COMPLETED\"}"))).isTrue();
         assertThat(boxRepository.countByDestinationIdAndStatus(w1.getId(), BoxStatus.PLACED)).isEqualTo(2);
         assertThat(boxRepository.countByDestinationIdAndStatus(w1.getId(), BoxStatus.FAILED)).isEqualTo(1);
+        MvcTestResult metrics = mvc.get().uri("/api/v1/metrics?destinationId={id}", w1.getId()).exchange();
+        assertThat(metrics).bodyJson().extractingPath("$.loading.palletsCompleted").isEqualTo(1);
+        assertThat(metrics).bodyJson().extractingPath("$.loading.boxesPlaced").isEqualTo(2);
+        assertThat(metrics).bodyJson().extractingPath("$.loading.plannedPallets").isEqualTo(1);
+        assertThat(metrics).bodyJson().extractingPath("$.loading.averageFillRatePct").isEqualTo(50.0);
+        assertThat(metrics).bodyJson().extractingPath("$.loading.averagePalletSec").isNotNull();
 
         MvcTestResult detail = mvc.get().uri("/api/v1/executions/{id}", executionId).exchange();
         assertThat(detail).hasStatusOk();

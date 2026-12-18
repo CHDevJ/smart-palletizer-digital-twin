@@ -80,6 +80,10 @@ public class Box {
     @JoinColumn(name = "load_job_id")
     private LoadJob loadJob;
 
+    /** How many REMEASURE results this box got, for the 재측정률 metric (DT-40). */
+    @Column(name = "remeasure_count", nullable = false)
+    private int remeasureCount;
+
     /** Null while EXPECTED. */
     @Column(name = "measured_at")
     private OffsetDateTime measuredAt;
@@ -104,6 +108,9 @@ public class Box {
     public void remeasure(Destination destination, MeasurementStatus measurementStatus, RemeasureReason reason,
                           SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
         this.destination = destination;
+        if (measurementStatus == MeasurementStatus.REMEASURE) {
+            remeasureCount++;
+        }
         this.status = switch (measurementStatus) {
             case OK -> BoxStatus.BUFFERED;
             case REMEASURE -> BoxStatus.REMEASURE_WAITING;
