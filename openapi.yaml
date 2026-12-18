@@ -533,6 +533,30 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------- 6. SSE ----------
+  /metrics:
+    get:
+      tags: [stream]
+      summary: 관제 지표 카드 (DT-40)
+      description: |
+        Confluence 「프론트 화면 구성(초안)」 3번 지표. 부를 때마다 전체 기록으로 계산합니다.
+        - `boxes`: 측정한 상자(`EXPECTED` 제외) 중 불량률, 재측정률(재측정을 한 번이라도 거친 상자), 불량 사유별 건수
+        - `sizeDiff`: 측정이 받아들여진 상자(버퍼·놓음·로봇 실패)마다 가로·세로·높이 중 가장 큰 |실측 − 규격|(가로·세로는 긴 변끼리 비교).
+          실물(`9000…`)은 2배로 저장되므로 2로 나눠 실제 cm. 평균, 최대, 허용오차(1.0cm) 넘은 상자 수
+        - `loading`: 완료된 파레트 수, 놓은 상자 수, 파레트 평균 적재 시간(시작→완료, 언리얼 배속 영향 받음), 상자당 평균, 확정된 안의 평균 적재율과 파레트 수
+        - 값이 없으면(측정 전 등) 비율·평균은 null. `destinationId`를 주면 그 도착지만(QR을 못 읽은 불량은 도착지가 없어 전체에서만 셈)
+        - as-is/to-be 비교는 기준이 정해지면 따로
+      parameters:
+        - { name: destinationId, in: query, required: false, schema: { type: integer } }
+      responses:
+        '200':
+          description: 지표
+          content:
+            application/json:
+              example:
+                destinationId: 1
+                boxes: { measured: 40, rejected: 4, remeasured: 5, rejectRatePct: 10.0, remeasureRatePct: 12.5, rejectedByReason: { QR_UNREADABLE: 2, SIZE_MISMATCH: 1, MEASURE_FAILED: 1 } }
+                sizeDiff: { boxes: 35, averageCm: 0.32, maxCm: 0.9, overTolerance: 0, toleranceCm: 1.0 }
+                loading: { palletsCompleted: 4, boxesPlaced: 35, averagePalletSec: 182.5, averageSecPerBox: 20.86, averageFillRatePct: 55.27, plannedPallets: 4 }
   /control:
     get:
       tags: [stream]
