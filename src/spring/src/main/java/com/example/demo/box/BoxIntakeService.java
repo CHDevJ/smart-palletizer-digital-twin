@@ -1,5 +1,6 @@
 package com.example.demo.box;
 
+import com.example.demo.stream.WebNotifier;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.BoxStatus;
 import com.example.demo.domain.Destination;
@@ -18,12 +19,14 @@ public class BoxIntakeService {
     private final BoxRepository boxRepository;
     private final UnrealNotifier unrealNotifier;
     private final LoadingDispatcher loadingDispatcher;
+    private final WebNotifier webNotifier;
 
     @Transactional
     public void receive(Box box) {
         boxRepository.save(box);
         unrealNotifier.boxSpawned(box);
         loadingDispatcher.boxUpdated(box);
+        webNotifier.boxUpdated(box, box.getDestination() == null ? 0 : bufferCount(box.getDestination()));
     }
 
     @Transactional(readOnly = true)

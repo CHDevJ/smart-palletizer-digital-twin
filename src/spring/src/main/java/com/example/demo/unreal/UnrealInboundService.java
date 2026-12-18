@@ -1,5 +1,8 @@
 package com.example.demo.unreal;
 
+import com.example.demo.domain.BoxStatus;
+import com.example.demo.repository.BoxRepository;
+import com.example.demo.stream.WebNotifier;
 import com.example.demo.common.ApiDtos.Vec3CmDto;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.Execution;
@@ -38,6 +41,8 @@ public class UnrealInboundService {
     private final UnrealGateway gateway;
     private final UnrealNotifier notifier;
     private final LoadingDispatcher dispatcher;
+    private final WebNotifier webNotifier;
+    private final BoxRepository boxRepository;
 
     /** @return to send again after the ack: execution.assign of each pallet being loaded, and its pending step.assign */
     @Transactional(readOnly = true)
@@ -65,6 +70,7 @@ public class UnrealInboundService {
         }
         e.start(m.robotId());
         e.getLoadJob().changeStatus(LoadJobStatus.EXECUTING);
+        webNotifier.executionStarted(e);
         dispatcher.advance(e);
     }
 
@@ -91,12 +97,13 @@ public class UnrealInboundService {
             throw new UnrealException("BOX_MISMATCH", "seq " + m.seq() + " is box " + box.getId());
         }
         Vec3Cm actual = toVec(m.actualPositionCm());
-        e.addStep(ExecutionStep.builder()
+        ExecutionStep step = ExecutionStep.builder()
                 .seq(m.seq()).box(box).result(m.result())
                 .actualPosition(actual).actualYawDeg(m.actualYawDeg())
                 .positionErrorCm(distance(planned.getPosition(), actual))
                 .errorCode(m.errorCode()).pickedAt(m.pickedAt()).placedAt(m.placedAt())
-                .build());
+                .build();
+        e.addStep(step);
         // SKIPPED counts as FAILED for the box: it is not on the pallet.
         if (m.result() == StepResult.PLACED) {
             box.markPlaced();
@@ -104,6 +111,9 @@ public class UnrealInboundService {
             box.markFailed();
         }
         e.dispatched(null);
+        webNotifier.executionStep(e, step);
+        webNotifier.bufferUpdated(box, boxRepository.countByDestinationIdAndStatus(box.getDestination().getId(),
+                BoxStatus.BUFFERED));
         dispatcher.advance(e);
         return Progress.of(e);
     }
@@ -124,6 +134,7 @@ public class UnrealInboundService {
         if (e.getStatus() != ExecutionStatus.COMPLETED) {
             throw new UnrealException("EXECUTION_NOT_FINISHED", "execution is " + e.getStatus());
         }
+        webNotifier.palletSwapped(e, m.removedPalletId(), m.newPalletId());
         dispatcher.palletSwapped(e);
     }
 

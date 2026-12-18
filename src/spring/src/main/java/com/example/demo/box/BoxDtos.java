@@ -59,7 +59,7 @@ public final class BoxDtos {
             Long loadJobId,
             OffsetDateTime measuredAt) {
 
-        static BoxView of(Box box) {
+        public static BoxView of(Box box) {
             var shipment = box.getShipment();
             var destination = box.getDestination();
             return new BoxView(box.getId(), box.getTrackingNo(),
