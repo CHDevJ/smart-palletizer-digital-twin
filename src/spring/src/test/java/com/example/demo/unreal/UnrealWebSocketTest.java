@@ -252,6 +252,36 @@ class UnrealWebSocketTest {
     }
 
     @Test
+    void operatorExcludesThePlannedBoxOfAQrUnreadableReject() throws Exception {
+        long jobId = plannedJob("W5", "7205", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode placements = preview.at("/data/cells/0/placements");
+        long b1 = placements.get(0).at("/boxId").asLong(), b2 = placements.get(1).at("/boxId").asLong(),
+                b3 = placements.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+        measureOk(b1);
+        measureOk(b2);
+        placeEverything(executionId, 2);
+
+        // box 3's QR could not be read: vision stored a reject without a tracking number, so the pallet waits for box 3
+        assertThat(mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECT\",\"measuredCm\":{\"w\":30,\"d\":20,\"h\":10},\"measuredAt\":\"2026-12-18T10:00:00+09:00\"}")
+                .exchange()).hasStatus(201);
+        assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isEmpty();
+
+        assertThat(mvc.post().uri("/api/v1/boxes/{id}/exclude", b1).exchange()).hasStatus(409)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("BOX_NOT_EXPECTED");
+        MvcTestResult excluded = mvc.post().uri("/api/v1/boxes/{id}/exclude", b3).exchange();
+        assertThat(excluded).hasStatusOk();
+        assertThat(excluded).bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
+        assertThat(excluded).bodyJson().extractingPath("$.reason").isEqualTo("QR_UNREADABLE");
+        assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isPresent();
+        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
+        assertThat(mvc.post().uri("/api/v1/boxes/{id}/exclude", b3).exchange()).hasStatus(409);
+    }
+
+    @Test
     void cancelSendsExecutionCancel() throws Exception {
         long jobId = plannedJob("W2", "7202", 3);
         JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);

@@ -23,7 +23,7 @@ public class BoxIntakeService {
     public void receive(Box box) {
         boxRepository.save(box);
         unrealNotifier.boxSpawned(box);
-        loadingDispatcher.boxArrived(box);
+        loadingDispatcher.boxUpdated(box);
     }
 
     @Transactional(readOnly = true)

@@ -10,11 +10,11 @@ import com.example.demo.common.PageResponse;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.BoxStatus;
 import com.example.demo.domain.Destination;
-import com.example.demo.domain.LoadJob;
 import com.example.demo.domain.MeasurementStatus;
 import com.example.demo.domain.RemeasureReason;
 import com.example.demo.domain.PalletType;
 import com.example.demo.domain.Shipment;
+import com.example.demo.execution.LoadingDispatcher;
 import com.example.demo.repository.BoxRepository;
 import com.example.demo.repository.ShipmentRepository;
 import com.example.demo.shipment.ShipmentService;
@@ -40,6 +40,7 @@ public class BoxService {
     private final ShipmentRepository shipmentRepository;
     private final ShipmentService shipmentService;
     private final BoxIntakeService boxIntakeService;
+    private final LoadingDispatcher loadingDispatcher;
 
     /** @param created false when the tracking number was already measured OK (replayed request). */
     public record Measured(MeasurementResult result, boolean created) {
@@ -150,6 +151,23 @@ public class BoxService {
         return new MeasurementResult(box.getId(), box.getTrackingNo(), box.getStatus(), destination.getId(),
                 new Buffer(boxIntakeService.bufferCount(destination), destination.getBufferCapacity()),
                 box.getLoadJob() == null ? null : box.getLoadJob().getId());
+    }
+
+    /**
+     * 관제 담당자: a QR-unreadable reject has no tracking number, so the operator picks which planned box it was.
+     * That box becomes REJECTED and its spot is handled like any other reject (re-plan, then finish the pallet).
+     */
+    @Transactional
+    public BoxView exclude(long boxId) {
+        Box box = boxRepository.findById(boxId)
+                .orElseThrow(() -> ApiException.notFound("BOX_NOT_FOUND", "상자를 찾을 수 없습니다.", Map.of("boxId", boxId)));
+        if (box.getStatus() != BoxStatus.EXPECTED) {
+            throw new ApiException(HttpStatus.CONFLICT, "BOX_NOT_EXPECTED", "아직 들어오지 않은 상자만 배제할 수 있습니다.",
+                    Map.of("boxId", boxId, "status", box.getStatus().name()));
+        }
+        box.excludeAsUnreadable();
+        loadingDispatcher.boxUpdated(box);
+        return BoxView.of(box);
     }
 
     @Transactional(readOnly = true)

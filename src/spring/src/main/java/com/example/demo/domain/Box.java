@@ -132,6 +132,12 @@ public class Box {
         this.loadJob = null;
     }
 
+    /** The operator decided this planned box is the one whose QR could not be read: it will not come (DT-34). */
+    public void excludeAsUnreadable() {
+        this.status = BoxStatus.REJECTED;
+        this.reason = RemeasureReason.QR_UNREADABLE;
+    }
+
     public void markPlaced() {
         this.status = BoxStatus.PLACED;
     }

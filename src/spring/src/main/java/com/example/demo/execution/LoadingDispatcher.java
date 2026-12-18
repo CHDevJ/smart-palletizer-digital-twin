@@ -53,9 +53,9 @@ public class LoadingDispatcher {
     private final UnrealNotifier notifier;
     private final AlgorithmClient algorithmClient;
 
-    /** A measured box entered the line (or was rejected); the pallet it belongs to may move on. */
+    /** A box was measured, rejected or excluded; the pallet it belongs to may move on. */
     @Transactional
-    public void boxArrived(Box box) {
+    public void boxUpdated(Box box) {
         if (box.getLoadJob() == null) {
             return;
         }

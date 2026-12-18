@@ -286,6 +286,29 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Box' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /boxes/{boxId}/exclude:
+    post:
+      tags: [boxes]
+      summary: 관제 화면에서 계획된 상자를 배제 (QR을 못 읽은 불량)
+      description: |
+        DT-34: QR을 못 읽은 불량은 운송장번호가 없어 시뮬레이션의 어느 상자인지 서버가 모릅니다. 그래서 그 파레트가 끝나지 않습니다.
+        관제 담당자가 그 상자라고 판단한 아직 안 들어온(`EXPECTED`) 상자를 고르면 `REJECTED`(`QR_UNREADABLE`)로 바꾸고,
+        다른 불량과 같이 처리합니다(그 위 상자는 재계산, 남은 상자가 없으면 파레트 완료). 요청 본문은 없습니다.
+        이미 들어온 상자면 409 `BOX_NOT_EXPECTED`. 잘못 고른 상자가 나중에 들어오면 이미 불량이라 쌓지 않습니다.
+      parameters:
+        - $ref: '#/components/parameters/BoxIdPath'
+      responses:
+        '200':
+          description: 배제된 상자
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Box' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`BOX_NOT_EXPECTED` 이미 들어왔거나 배제된 상자"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   # ---------- 3. 적재 작업 ----------
   /load-jobs:
