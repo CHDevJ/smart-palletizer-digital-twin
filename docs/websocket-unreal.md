@@ -27,9 +27,9 @@
 - 불량(`REJECTED`)이나 로봇 실패(`FAILED`)로 빠진 상자 위의 상자는 서버가 남은 자리로 다시 계산한다. 옮겨진 상자는 `step.assign`에 새 좌표가 들어 있으므로, 언리얼은 `execution.assign`의 좌표 대신 **`step.assign`의 좌표를 쓴다**. 자리를 못 찾으면 그 상자는 `SKIPPED`(`NO_SUPPORT`)로 기록되고 지시가 가지 않는다
 
 ## 구현 상태 (2026-12-18, Jira DT-31·DT-34)
-- 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel`, `step.assign`, `pallet.swap.request` 보내기. `hello`, `execution.started`, `step.result`, `execution.completed`, `pallet.swapped` 처리. 받은 메시지마다 `ack`
+- 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel`, `step.assign`, `pallet.swap.request`, `control` 보내기. `hello`, `execution.started`, `step.result`, `execution.completed`, `pallet.swapped` 처리. 받은 메시지마다 `ack`
 - `ack`만 하고 처리 안 함: `state.snapshot`
-- 아직 없음: `control`, 서버의 5초 재전송과 15초 ping, 언리얼 연결 여러 개(마지막 연결 하나만 씀)
+- 아직 없음: 서버의 5초 재전송과 15초 ping, 언리얼 연결 여러 개(마지막 연결 하나만 씀)
 - 언리얼이 연결돼 있지 않을 때 생긴 메시지는 버린다. 다시 연결하면 `hello`로 도착지마다 진행 중인 파레트의 `execution.assign`과, 결과를 아직 안 받은 `step.assign`을 다시 받는다
 - `robotId`는 `hello`의 `robots`에서 도착지별로 기억한다. 없으면 `null`
 - `palletId`는 백엔드가 확정할 때 파레트마다 만들어 `execution.assign`으로 보낸다. `execution.started`의 값으로 덮어쓰지 않는다
@@ -299,7 +299,7 @@
   "data": { "action": "SET_SPEED", "speed": 2.0 }
 }
 ```
-`action`은 `RESET`(전부 비우기), `PAUSE`, `RESUME`, `SET_SPEED` 중 하나. `speed`는 `SET_SPEED`일 때만 넣는다.
+`action`은 `RESET`(전부 비우기), `PAUSE`, `RESUME`, `SET_SPEED` 중 하나. `speed`는 `SET_SPEED`일 때만 넣는다(0.1~10). 웹의 `POST /control`을 그대로 전달한다(DT-39). `RESET`이면 서버도 진행 중이던 적재 작업을 취소하므로, 언리얼은 화면의 상자·파레트를 모두 비우고 받은 실행 지시를 버린다.
 
 ### ack (양쪽)
 ```json

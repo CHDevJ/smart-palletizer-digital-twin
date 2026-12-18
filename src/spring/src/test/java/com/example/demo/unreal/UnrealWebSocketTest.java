@@ -282,6 +282,51 @@ class UnrealWebSocketTest {
     }
 
     @Test
+    void controlIsForwardedAndResetEndsUnfinishedWork() throws Exception {
+        assertThat(mvc.get().uri("/api/v1/control").exchange()).bodyJson().extractingPath("$.unrealConnected").isEqualTo(true);
+        assertThat(control("{\"action\":\"SET_SPEED\"}")).hasStatus(400);
+        assertThat(control("{\"action\":\"SET_SPEED\",\"speed\":2}")).hasStatusOk()
+                .bodyJson().extractingPath("$.speed").isEqualTo(2.0);
+        assertThat(lastOf("control").at("/data/speed").asDouble()).isEqualTo(2.0);
+        assertThat(control("{\"action\":\"PAUSE\"}")).hasStatusOk().bodyJson().extractingPath("$.paused").isEqualTo(true);
+        assertThat(lastOf("control").at("/data/action").asString()).isEqualTo("PAUSE");
+        assertThat(lastOf("control").at("/data/speed").isNull()).isTrue();
+
+        // one box placed, then RESET: the job is cancelled, the pallet ends FAILED, the other boxes are free again
+        Destination w6 = destination("W6");
+        long jobId = plannedJob("W6", "7206", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        long first = preview.at("/data/cells/0/placements/0/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+        measureOk(first);
+        placeEverything(executionId, 1);
+
+        MvcTestResult reset = control("{\"action\":\"RESET\"}");
+        assertThat(reset).hasStatusOk();
+        assertThat(reset).bodyJson().extractingPath("$.paused").isEqualTo(false);
+        assertThat(reset).bodyJson().extractingPath("$.speed").isEqualTo(1.0);
+        assertThat(lastOf("control").at("/data/action").asString()).isEqualTo("RESET");
+        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.CANCELLED);
+        assertThat(mvc.get().uri("/api/v1/executions/{id}", executionId).exchange())
+                .bodyJson().extractingPath("$.status").isEqualTo("FAILED");
+        assertThat(boxRepository.findById(first).orElseThrow().getStatus()).isEqualTo(BoxStatus.PLACED);
+        assertThat(mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"destinationId\":" + w6.getId() + "}").exchange())
+                .hasStatus(201).bodyJson().extractingPath("$.boxCount").isEqualTo(2);
+    }
+
+    private MvcTestResult control(String body) {
+        return mvc.post().uri("/api/v1/control").contentType(MediaType.APPLICATION_JSON).content(body).exchange();
+    }
+
+    private JsonNode lastOf(String type) {
+        List<JsonNode> found = sent.stream().filter(m -> type(m, type)).toList();
+        assertThat(found).isNotEmpty();
+        return found.get(found.size() - 1);
+    }
+
+    @Test
     void cancelSendsExecutionCancel() throws Exception {
         long jobId = plannedJob("W2", "7202", 3);
         JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);

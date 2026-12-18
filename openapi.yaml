@@ -533,6 +533,41 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------- 6. SSE ----------
+  /control:
+    get:
+      tags: [stream]
+      summary: 언리얼 제어 상태 (DT-39)
+      responses:
+        '200':
+          description: 일시정지 여부, 배속, 언리얼 연결 여부. 서버 메모리라 서버를 다시 켜면 재생 중·1배속
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlState' }
+    post:
+      tags: [stream]
+      summary: 관제 화면 버튼 — 리셋·일시정지·재개·배속 (DT-39)
+      description: |
+        언리얼 WebSocket `control`로 그대로 보내고, 바뀐 상태를 SSE `control` 이벤트로 알립니다. 언리얼이 연결돼 있지 않으면 메시지는 버려집니다(`unrealConnected`로 확인).
+        - `RESET`: 언리얼 화면을 비웁니다. 서버는 끝나지 않은 적재 작업을 `CANCELLED`로, 진행 중이던 파레트 실행을 `FAILED`로 마무리하고,
+          아직 파레트에 안 놓인 상자는 다음 시뮬레이션에 다시 쓸 수 있게 풀어 줍니다. 상자와 완료된 기록은 남습니다. 일시정지는 풀리고 배속은 1로.
+        - `SET_SPEED`: `speed` 0.1~10 필수
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [RESET, PAUSE, RESUME, SET_SPEED] }
+                speed: { type: number, example: 2.0 }
+      responses:
+        '200':
+          description: 바뀐 뒤 상태
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlState' }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /stream:
     get:
       tags: [stream]
@@ -558,6 +593,7 @@ paths:
         | `execution.step` | 상자 하나 놓음·실패, 서버가 건너뜀 | `executionId`, `destinationId`, `seq`, `boxId`, `result`(`PLACED`·`FAILED`·`SKIPPED`), `errorCode`, `progress` |
         | `pallet.completed` | 파레트의 모든 상자가 끝남 | `executionId`, `destinationId`, `palletId`, `nextPalletId`(마지막이면 null = 적재 작업 완료), `progress` |
         | `pallet.swapped` | 지게차가 파레트 교체 | `destinationId`, `executionId`, `removedPalletId`, `newPalletId` |
+        | `control` | 리셋·일시정지·재개·배속 (`POST /control`) | `GET /control`과 같은 모양 |
       parameters:
         - { name: destinationId, in: query, required: false, description: 빼면 전체, schema: { type: integer } }
         - { name: Last-Event-ID, in: header, required: false, schema: { type: string } }
@@ -812,6 +848,13 @@ components:
         layerCount: { type: integer, nullable: true, example: 4 }
         centerOfGravityCm: { allOf: [ { $ref: '#/components/schemas/Vec3Cm' } ], nullable: true }
         palletCount: { type: integer, description: 이 안에 필요한 팔레트 수. 확정하면 팔레트마다 실행이 하나씩 생김 (DT-34) }
+    ControlState:
+      type: object
+      required: [paused, speed, unrealConnected]
+      properties:
+        paused: { type: boolean }
+        speed: { type: number, example: 1.0 }
+        unrealConnected: { type: boolean }
     Placement:
       type: object
       description: 상자 하나의 배치. 언리얼 WebSocket 메시지에서도 같은 형식

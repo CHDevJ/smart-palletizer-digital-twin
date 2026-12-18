@@ -117,3 +117,7 @@
   - 이벤트: `box.updated`, `buffer.updated`, `load-job.created`/`cancelled`, `plan.generated`/`failed`/`confirmed`, `execution.started`/`step`, `pallet.completed`/`swapped` (`openapi.yaml` 표)
   - DB 커밋 뒤에만 보냄(`WebNotifier`, 언리얼과 같은 방식). `destinationId`로 걸러 받기, `Last-Event-ID`로 최근 5분 다시 받기, 15초 ping
   - 아직 안 한 것: 이벤트는 서버 메모리에만 있어서 서버를 다시 켜면 id가 1부터. 웹이 처음 열 때는 REST로 현재 상태를 받아야 함
+- Spring 관제 화면 언리얼 제어 `POST/GET /control` (Jira DT-39, DT-38 위)
+  - `RESET`·`PAUSE`·`RESUME`·`SET_SPEED`(0.1~10)를 언리얼 `control`로 전달, SSE `control` 이벤트
+  - `RESET`(12-18 결정): 끝나지 않은 적재 작업 `CANCELLED`, 진행 중 실행 `FAILED`, 안 놓인 상자는 다음 시뮬레이션에 다시 쓰게 풀어 줌. 기록은 남김
+  - 아직 안 한 것: 일시정지·배속은 서버 메모리(재시작하면 재생·1배속). 일시정지 중에도 서버는 `step.assign`을 보냄(언리얼이 멈춰 있으면 쌓였다가 재개 후 처리)

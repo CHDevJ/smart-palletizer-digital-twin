@@ -36,6 +36,11 @@ public class UnrealGateway {
         this.jsonMapper = jsonMapper;
     }
 
+    public boolean connected() {
+        WebSocketSession current = session.get();
+        return current != null && current.isOpen();
+    }
+
     public void send(String type, Object data) {
         WebSocketSession current = session.get();
         if (current == null || !current.isOpen()) {
