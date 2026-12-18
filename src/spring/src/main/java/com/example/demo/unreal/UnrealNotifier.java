@@ -71,6 +71,11 @@ public class UnrealNotifier {
         publish("execution.assign", assign(first));
     }
 
+    /** 관제 control (DT-39): RESET, PAUSE, RESUME, SET_SPEED. */
+    public void control(Object control) {
+        publish("control", control);
+    }
+
     /** After a pallet swap: the next pallet of the same plan. */
     public void assignNext(Execution next) {
         publish("execution.assign", assign(next));

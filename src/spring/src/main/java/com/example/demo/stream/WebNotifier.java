@@ -130,6 +130,11 @@ public class WebNotifier {
                 done.getId(), removedPalletId, newPalletId));
     }
 
+    /** Pause/speed changed or reset; for every destination. */
+    public void control(Object state) {
+        publish("control", null, state);
+    }
+
     private static Long destination(LoadJob job) {
         return job.getDestination().getId();
     }
