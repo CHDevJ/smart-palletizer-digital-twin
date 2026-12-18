@@ -80,8 +80,19 @@ public class Box {
     @JoinColumn(name = "load_job_id")
     private LoadJob loadJob;
 
-    @Column(name = "measured_at", nullable = false)
+    /** Null while EXPECTED. */
+    @Column(name = "measured_at")
     private OffsetDateTime measuredAt;
+
+    /** Registered from QR info before it arrives, so a simulation can plan it. */
+    public static Box expected(Shipment shipment) {
+        Box box = new Box();
+        box.shipment = shipment;
+        box.destination = shipment.getDestination();
+        box.status = BoxStatus.EXPECTED;
+        box.nominal = shipment.getNominal();
+        return box;
+    }
 
     public Box(Shipment shipment, Destination destination, MeasurementStatus measurementStatus,
                RemeasureReason reason, SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
@@ -89,7 +100,7 @@ public class Box {
         remeasure(destination, measurementStatus, reason, nominal, measured, measuredAt);
     }
 
-    /** Overwrites a REMEASURE_WAITING record with a new measurement of the same box. */
+    /** Fills an EXPECTED record, or overwrites a REMEASURE_WAITING one, with a measurement of the same box. */
     public void remeasure(Destination destination, MeasurementStatus measurementStatus, RemeasureReason reason,
                           SizeCm nominal, SizeCm measured, OffsetDateTime measuredAt) {
         this.destination = destination;
@@ -114,13 +125,11 @@ public class Box {
 
     public void assignTo(LoadJob loadJob) {
         this.loadJob = loadJob;
-        this.status = BoxStatus.ASSIGNED;
     }
 
-    /** Back to the buffer when a load job is cancelled before execution. */
-    public void releaseToBuffer() {
+    /** Free for the next simulation when a load job is cancelled before execution. */
+    public void release() {
         this.loadJob = null;
-        this.status = BoxStatus.BUFFERED;
     }
 
     public void markPlaced() {

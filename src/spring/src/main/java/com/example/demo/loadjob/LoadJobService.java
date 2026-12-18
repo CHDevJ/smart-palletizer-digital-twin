@@ -34,6 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -66,42 +67,32 @@ public class LoadJobService {
                 .orElseThrow(() -> ApiException.notFound("PALLET_TYPE_NOT_FOUND", "팔레트 규격을 찾을 수 없습니다.",
                         Map.of("palletTypeId", request.palletTypeId())));
 
-        List<Box> buffered = boxRepository.findByDestinationIdAndStatusOrderByMeasuredAtAscIdAsc(
-                destination.getId(), BoxStatus.BUFFERED);
+        // Simulation (DT-34): plan every registered box of the destination that no other job has taken.
+        List<Box> free = boxRepository.findByDestinationIdAndLoadJobIsNullAndStatusInOrderByIdAsc(
+                destination.getId(), List.of(BoxStatus.EXPECTED, BoxStatus.BUFFERED));
         List<Box> boxes = request.boxIds() == null || request.boxIds().isEmpty()
-                ? buffered
-                : pickFromBuffer(buffered, request.boxIds());
+                ? free
+                : pick(free, request.boxIds());
         if (boxes.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "BUFFER_EMPTY", "버퍼에 상자가 없습니다.",
+            throw new ApiException(HttpStatus.BAD_REQUEST, "NO_BOXES", "시뮬레이션할 상자가 없습니다.",
                     Map.of("destinationId", destination.getId()));
         }
-        LoadJob job = create(destination, palletType, boxes, LoadJobCreatedBy.MANUAL);
-        return detail(job);
-    }
-
-    /** Called by the buffer when it is full. */
-    @Transactional
-    public LoadJob createAuto(Destination destination, List<Box> boxes) {
-        return create(destination, destination.getPalletType(), boxes, LoadJobCreatedBy.AUTO);
-    }
-
-    private LoadJob create(Destination destination, PalletType palletType, List<Box> boxes,
-                           LoadJobCreatedBy createdBy) {
-        LoadJob job = loadJobRepository.save(new LoadJob(destination, palletType, createdBy));
+        LoadJob job = loadJobRepository.save(new LoadJob(destination, palletType, LoadJobCreatedBy.MANUAL));
         boxes.forEach(box -> box.assignTo(job));
         job.getBoxes().addAll(boxes);
         planService.startPlanning(job);
-        return job;
+        return detail(job);
     }
 
-    private static List<Box> pickFromBuffer(List<Box> buffered, List<Long> boxIds) {
+    private static List<Box> pick(List<Box> free, List<Long> boxIds) {
         Set<Long> wanted = new HashSet<>(boxIds);
-        List<Box> picked = buffered.stream().filter(b -> wanted.contains(b.getId())).toList();
+        List<Box> picked = free.stream().filter(b -> wanted.contains(b.getId())).toList();
         if (picked.size() != wanted.size()) {
             Set<Long> missing = new HashSet<>(wanted);
             picked.forEach(b -> missing.remove(b.getId()));
-            throw new ApiException(HttpStatus.BAD_REQUEST, "BOX_NOT_IN_BUFFER",
-                    "이 도착지 버퍼에 없는 상자가 있습니다.", Map.of("boxIds", missing.stream().sorted().toList()));
+            throw new ApiException(HttpStatus.BAD_REQUEST, "BOX_NOT_AVAILABLE",
+                    "이 도착지에 없거나 이미 다른 적재 작업에 들어간 상자가 있습니다.",
+                    Map.of("boxIds", missing.stream().sorted().toList()));
         }
         return picked;
     }
@@ -125,11 +116,19 @@ public class LoadJobService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "PLAN_NOT_IN_JOB", "이 적재 작업의 적재안이 아닙니다.",
                     Map.of("loadJobId", loadJobId, "planId", request.planId()));
         }
+        if (plan.getPalletCount() == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "PLAN_EMPTY", "놓을 수 있는 상자가 없는 적재안입니다.",
+                    Map.of("planId", plan.getId()));
+        }
         job.confirm(plan);
-        Execution execution = executionRepository.save(new Execution(job, plan));
-        execution.assignPallet(LocalDate.now());
-        unrealNotifier.confirmed(execution);
-        return new ConfirmResult(job.getId(), job.getStatus(), plan.getId(), execution.getId(), job.getConfirmedAt());
+        LocalDate today = LocalDate.now();
+        List<Execution> executions = new ArrayList<>();
+        for (int pallet = 1; pallet <= plan.getPalletCount(); pallet++) {
+            executions.add(executionRepository.save(new Execution(job, plan, pallet, today)));
+        }
+        unrealNotifier.confirmed(executions.get(0));
+        return new ConfirmResult(job.getId(), job.getStatus(), plan.getId(), executions.get(0).getId(),
+                job.getConfirmedAt());
     }
 
     /** Before execution starts: boxes go back to the buffer. Cancelling twice returns the same result. */
@@ -145,14 +144,15 @@ public class LoadJobService {
             default -> {
             }
         }
-        var execution = executionRepository.findByLoadJobId(job.getId());
-        if (execution.isPresent() && execution.get().getStatus() != ExecutionStatus.READY) {
+        List<Execution> executions = executionRepository.findByLoadJobIdOrderByPalletSeqAsc(job.getId());
+        if (executions.stream().anyMatch(e -> e.getStatus() != ExecutionStatus.READY)) {
             throw new ApiException(HttpStatus.CONFLICT, "EXECUTION_IN_PROGRESS",
                     "실행이 이미 시작된 적재 작업은 취소할 수 없습니다.", statusDetails(job));
         }
-        execution.ifPresent(executionRepository::delete);
-        unrealNotifier.cancelled(job.getId(), execution.map(Execution::getId).orElse(null));
-        boxRepository.findByLoadJobIdOrderByIdAsc(job.getId()).forEach(Box::releaseToBuffer);
+        executionRepository.deleteAll(executions);
+        // only pallet 1 was assigned to Unreal
+        unrealNotifier.cancelled(job.getId(), executions.isEmpty() ? null : executions.get(0).getId());
+        boxRepository.findByLoadJobIdOrderByIdAsc(job.getId()).forEach(Box::release);
         job.getBoxes().clear();
         job.changeStatus(LoadJobStatus.CANCELLED);
         return summary(job);
@@ -186,7 +186,8 @@ public class LoadJobService {
     }
 
     private LoadJobSummary summary(LoadJob job) {
-        Long executionId = executionRepository.findByLoadJobId(job.getId()).map(Execution::getId).orElse(null);
+        Long executionId = executionRepository.findByLoadJobIdOrderByPalletSeqAsc(job.getId()).stream()
+                .findFirst().map(Execution::getId).orElse(null);
         return LoadJobSummary.of(job, boxRepository.countByLoadJobId(job.getId()), executionId);
     }
 

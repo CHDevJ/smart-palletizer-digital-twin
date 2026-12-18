@@ -1,8 +1,9 @@
 package com.example.demo.plan;
 
 import com.example.demo.algorithm.AlgorithmClient;
+import com.example.demo.algorithm.AlgorithmDtos;
+import com.example.demo.algorithm.AlgorithmDtos.BoxIn;
 import com.example.demo.algorithm.AlgorithmDtos.PlanRequest;
-import com.example.demo.algorithm.AlgorithmDtos.PlanResponse;
 import com.example.demo.algorithm.AlgorithmException;
 import com.example.demo.algorithm.PlanMapper;
 import com.example.demo.domain.Box;
@@ -23,7 +24,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Runs a planning round in the background: reads the job's boxes, calls the algorithm server
@@ -67,9 +70,9 @@ public class PlanningWorker {
             return;
         }
 
-        PlanResponse response;
+        List<List<AlgorithmDtos.Plan>> palletsPerMode;
         try {
-            response = algorithmClient.plan(request);
+            palletsPerMode = planAllPallets(request);
         } catch (AlgorithmException e) {
             markFailed(loadJobId, requestNo, e.getCode());
             return;
@@ -79,12 +82,12 @@ public class PlanningWorker {
             tx.executeWithoutResult(status -> currentJob(loadJobId, requestNo).ifPresent(job -> {
                 List<Box> boxes = boxRepository.findByLoadJobIdOrderByIdAsc(loadJobId);
                 List<Plan> plans = new ArrayList<>();
-                for (var source : response.plans()) {
-                    plans.add(planRepository.save(PlanMapper.toPlan(job, boxes, source)));
+                for (var pallets : palletsPerMode) {
+                    plans.add(planRepository.save(PlanMapper.toPlan(job, boxes, pallets)));
                 }
                 job.planSucceeded();
                 unrealNotifier.plansReady(job, plans);
-                log.info("Load job {} planned: {} plans", loadJobId, response.plans().size());
+                log.info("Load job {} planned: {} plans", loadJobId, plans.size());
             }));
         } catch (AlgorithmException e) {
             markFailed(loadJobId, requestNo, e.getCode());
@@ -92,6 +95,33 @@ public class PlanningWorker {
             log.error("Saving plans for load job {} failed", loadJobId, e);
             markFailed(loadJobId, requestNo, "PLAN_SAVE_FAILED");
         }
+    }
+
+    /**
+     * The algorithm plans one pallet per call. Boxes that did not fit go to the next pallet, per mode,
+     * until all are placed or a pallet takes none (a box too big for any pallet).
+     *
+     * @return per mode, the algorithm plan of each pallet in order
+     */
+    List<List<AlgorithmDtos.Plan>> planAllPallets(PlanRequest request) {
+        Map<Long, BoxIn> byId = request.boxes().stream().collect(Collectors.toMap(BoxIn::boxId, b -> b));
+        List<List<AlgorithmDtos.Plan>> result = new ArrayList<>();
+        for (AlgorithmDtos.Plan first : algorithmClient.plan(request).plans()) {
+            List<AlgorithmDtos.Plan> pallets = new ArrayList<>(List.of(first));
+            AlgorithmDtos.Plan last = first;
+            while (!unplaced(last).isEmpty() && !last.placements().isEmpty() && pallets.size() < byId.size()) {
+                List<BoxIn> rest = unplaced(last).stream().map(byId::get).toList();
+                last = algorithmClient.plan(new PlanRequest(request.loadJobId(), request.pallet(), rest,
+                        List.of(first.mode()))).plans().get(0);
+                pallets.add(last);
+            }
+            result.add(pallets);
+        }
+        return result;
+    }
+
+    private static List<Long> unplaced(AlgorithmDtos.Plan plan) {
+        return plan.unplacedBoxIds() == null ? List.of() : plan.unplacedBoxIds();
     }
 
     private void markFailed(long loadJobId, int requestNo, String code) {

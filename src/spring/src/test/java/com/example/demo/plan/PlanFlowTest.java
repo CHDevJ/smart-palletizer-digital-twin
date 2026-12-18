@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
-/** Virtual boxes -> buffer full -> load job -> algorithm server (mocked) -> plans A/B/C. */
+/** QR info -> simulation (load job) -> algorithm server (mocked), one call per pallet -> plans A/B/C. */
 @SpringBootTest
 @AutoConfigureMockMvc
 public class PlanFlowTest {
@@ -35,39 +35,40 @@ public class PlanFlowTest {
     @MockitoBean AlgorithmClient algorithmClient;
 
     @Test
-    void fullBufferCreatesLoadJobAndThreePlans() throws Exception {
+    void simulationPlansEveryRegisteredBoxOnAsManyPalletsAsNeeded() throws Exception {
         when(algorithmClient.plan(any())).thenAnswer(inv -> fakeResponse(inv.getArgument(0)));
+        assertThat(registerShipments(mvc, "A", "7001", 12)).hasStatus(HttpStatus.CREATED);
 
-        MvcTestResult created = mvc.post().uri("/api/v1/dev/virtual-boxes")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"destinationCode\":\"A\",\"count\":12,\"seed\":7}")
-                .exchange();
+        MvcTestResult created = mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"destinationId\":" + destinationId("A") + "}").exchange();
         assertThat(created).hasStatus(HttpStatus.CREATED);
-        assertThat(created).bodyJson().extractingPath("$.loadJobIds.length()").isEqualTo(1);
-        assertThat(created).bodyJson().extractingPath("$.bufferCount").isEqualTo(2);
-        assertThat(created).bodyJson().extractingPath("$.boxes.length()").isEqualTo(12);
+        assertThat(created).bodyJson().extractingPath("$.boxCount").isEqualTo(12);
         long loadJobId = ((Number) com.jayway.jsonpath.JsonPath.read(
-                created.getResponse().getContentAsString(), "$.loadJobIds[0]")).longValue();
+                created.getResponse().getContentAsString(), "$.loadJobId")).longValue();
 
         awaitStatus(loadJobId, LoadJobStatus.PLANNED);
 
         MvcTestResult plans = mvc.get().uri("/api/v1/load-jobs/{id}/plans", loadJobId).exchange();
         assertThat(plans).hasStatusOk();
         assertThat(plans).bodyJson().extractingPath("$.items[*].strategy").asArray().containsExactly("A", "B", "C");
-        assertThat(plans).bodyJson().extractingPath("$.items[0].placedCount").isEqualTo(10);
+        assertThat(plans).bodyJson().extractingPath("$.items[0].placedCount").isEqualTo(12);
+        assertThat(plans).bodyJson().extractingPath("$.items[0].palletCount").isEqualTo(2); // 10 per pallet
         long planId = ((Number) com.jayway.jsonpath.JsonPath.read(
                 plans.getResponse().getContentAsString(), "$.items[0].planId")).longValue();
 
         MvcTestResult detail = mvc.get().uri("/api/v1/plans/{id}", planId).exchange();
         assertThat(detail).hasStatusOk();
-        assertThat(detail).bodyJson().extractingPath("$.placements.length()").isEqualTo(10);
+        assertThat(detail).bodyJson().extractingPath("$.placements.length()").isEqualTo(12);
         assertThat(detail).bodyJson().extractingPath("$.placements[0].seq").isEqualTo(1);
         assertThat(detail).bodyJson().extractingPath("$.placements[0].positionCm.x").isEqualTo(5.0);
+        assertThat(detail).bodyJson().extractingPath("$.placements[10].seq").isEqualTo(11);
+        assertThat(detail).bodyJson().extractingPath("$.placements[10].palletSeq").isEqualTo(2);
 
-        MvcTestResult job = mvc.get().uri("/api/v1/load-jobs/{id}", loadJobId).exchange();
-        assertThat(job).hasStatusOk();
-        assertThat(job).bodyJson().extractingPath("$.createdBy").isEqualTo("AUTO");
-        assertThat(job).bodyJson().extractingPath("$.boxes.length()").isEqualTo(10);
+        // every registered box of A is taken, so a second simulation has nothing to plan
+        assertThat(mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"destinationId\":" + destinationId("A") + "}").exchange())
+                .hasStatus(HttpStatus.BAD_REQUEST)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("NO_BOXES");
 
         // re-request drops old plans and plans again
         assertThat(mvc.post().uri("/api/v1/load-jobs/{id}/plans", loadJobId).exchange())
@@ -81,8 +82,7 @@ public class PlanFlowTest {
     void algorithmErrorMarksPlanFailed() throws Exception {
         when(algorithmClient.plan(any())).thenThrow(new AlgorithmException("MODEL_NOT_READY", "loading"));
 
-        mvc.post().uri("/api/v1/dev/virtual-boxes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"destinationCode\":\"B\",\"count\":3,\"seed\":1}").exchange();
+        registerShipments(mvc, "B", "7002", 3);
         MvcTestResult manual = mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"destinationId\":" + destinationId("B") + "}").exchange();
         assertThat(manual).hasStatus(HttpStatus.CREATED);
@@ -107,7 +107,7 @@ public class PlanFlowTest {
         assertThat(mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"destinationId\":" + destinationId("D") + "}").exchange())
                 .hasStatus(HttpStatus.BAD_REQUEST)
-                .bodyJson().extractingPath("$.error.code").isEqualTo("BUFFER_EMPTY");
+                .bodyJson().extractingPath("$.error.code").isEqualTo("NO_BOXES");
         assertThat(mvc.post().uri("/api/v1/dev/virtual-boxes").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"destinationCode\":\"A\",\"count\":0}").exchange())
                 .hasStatus(HttpStatus.BAD_REQUEST)
@@ -128,19 +128,52 @@ public class PlanFlowTest {
         assertThat(status).isEqualTo(expected);
     }
 
-    /** One plan per requested mode; boxes in a 10cm grid, each at its own corner. */
+    /** Registers shipments for a destination, runs a simulation and waits until its plans are ready. */
+    public static long plannedJob(MockMvcTester mvc, LoadJobRepository loadJobRepository, long destinationId,
+                                  String destinationCode, String prefix, int count) throws Exception {
+        assertThat(registerShipments(mvc, destinationCode, prefix, count)).hasStatus(HttpStatus.CREATED);
+        MvcTestResult created = mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"destinationId\":" + destinationId + "}").exchange();
+        assertThat(created).hasStatus(HttpStatus.CREATED);
+        long jobId = ((Number) com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.loadJobId")).longValue();
+        for (int i = 0; i < 50 && loadJobRepository.findById(jobId).orElseThrow().getStatus() != LoadJobStatus.PLANNED; i++) {
+            Thread.sleep(100);
+        }
+        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.PLANNED);
+        return jobId;
+    }
+
+    /** Registers {@code count} shipments of 30x20x10cm for a destination; tracking numbers start with prefix. */
+    public static MvcTestResult registerShipments(MockMvcTester mvc, String destinationCode, String prefix, int count) {
+        StringBuilder items = new StringBuilder();
+        for (int i = 1; i <= count; i++) {
+            items.append(i == 1 ? "" : ",").append("""
+                    {"trackingNo":"%s%08d","destinationCode":"%s","nominalCm":{"w":30,"d":20,"h":10}}"""
+                    .formatted(prefix, i, destinationCode));
+        }
+        return mvc.post().uri("/api/v1/shipments").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[" + items + "]}").exchange();
+    }
+
+    /** One plan per requested mode; at most 10 boxes per pallet in a 10cm grid, the rest unplaced. */
     public static AlgorithmDtos.PlanResponse fakeResponse(PlanRequest request) {
         List<AlgorithmDtos.Plan> plans = new ArrayList<>();
         for (String mode : request.modes()) {
             List<AlgorithmDtos.Placement> placements = new ArrayList<>();
+            List<Long> unplaced = new ArrayList<>();
             int order = 1;
             for (AlgorithmDtos.BoxIn box : request.boxes()) {
+                if (order > 10) {
+                    unplaced.add(box.boxId());
+                    continue;
+                }
                 int i = order - 1;
                 placements.add(new AlgorithmDtos.Placement(order++, box.boxId(),
                         (i % 5) * 10, (i / 5) * 10, 0, 10, 10, 10, 0));
             }
-            plans.add(new AlgorithmDtos.Plan(mode, placements, List.of(),
-                    new AlgorithmDtos.Metrics(0.5, 10.0, 1.0, 0.1, 85), false));
+            plans.add(new AlgorithmDtos.Plan(mode, placements, unplaced,
+                    new AlgorithmDtos.Metrics(0.5, 10.0, 1.0, 0.1, 85), !unplaced.isEmpty()));
         }
         return new AlgorithmDtos.PlanResponse(request.loadJobId(), plans);
     }

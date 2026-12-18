@@ -45,7 +45,6 @@ public class BoxService {
     public record Measured(MeasurementResult result, boolean created) {
     }
 
-    // shortcut: no 409 BUFFER_FULL; a full buffer always starts a new load job. Add it once one pallet per destination is enforced.
     @Transactional
     public Measured measure(MeasurementCreate req) {
         if (req.status() == MeasurementStatus.REJECT && req.trackingNo() == null) {
@@ -65,39 +64,42 @@ public class BoxService {
             throw invalid("QR을 못 읽은 상자는 REJECT로 보냅니다.");
         }
         Destination destination = shipmentService.destinationByCode(req.destinationCode());
+        SizeCmDto nominal = req.nominalCm().scaledFor(req.trackingNo());
+        SizeCmDto measured = req.measuredCm() == null ? null : req.measuredCm().scaledFor(req.trackingNo());
 
         Optional<Box> previous = Optional.empty();
         Shipment shipment = null;
         if (req.trackingNo() != null) {
             previous = boxRepository.findFirstByShipmentTrackingNoOrderByIdDesc(req.trackingNo());
-            if (previous.isPresent() && previous.get().getStatus() != BoxStatus.REMEASURE_WAITING) {
-                return new Measured(result(previous.get(), null), false);
+            if (previous.isPresent() && previous.get().getStatus() != BoxStatus.EXPECTED
+                    && previous.get().getStatus() != BoxStatus.REMEASURE_WAITING) {
+                return new Measured(result(previous.get()), false);
             }
             shipment = shipmentRepository.findById(req.trackingNo()).orElse(null);
             if (shipment == null) {
                 // Box.shipment is the only place the tracking number is stored, so keep a minimal QR record.
                 log.warn("No QR info for tracking number {}, registering it from the measurement", req.trackingNo());
                 shipment = shipmentRepository.save(new Shipment(req.trackingNo(), destination,
-                        req.nominalCm().toEntity(), null, null, null));
+                        nominal.toEntity(), null, null, null));
             } else if (!shipment.getDestination().getId().equals(destination.getId())) {
                 log.warn("Tracking number {}: vision sent destination {} but QR info says {}, using QR info",
                         req.trackingNo(), req.destinationCode(), shipment.getDestination().getCode());
                 destination = shipment.getDestination();
             }
         }
-        checkDimensions(req, destination.getPalletType());
+        checkDimensions(destination.getPalletType(), nominal, measured);
 
         Box box;
         if (previous.isPresent()) {
             box = previous.get();
-            box.remeasure(destination, req.status(), req.reason(), req.nominalCm().toEntity(),
-                    req.measuredCm() == null ? null : req.measuredCm().toEntity(), req.measuredAt());
+            box.remeasure(destination, req.status(), req.reason(), nominal.toEntity(),
+                    measured == null ? null : measured.toEntity(), req.measuredAt());
         } else {
-            box = new Box(shipment, destination, req.status(), req.reason(), req.nominalCm().toEntity(),
-                    req.measuredCm() == null ? null : req.measuredCm().toEntity(), req.measuredAt());
+            box = new Box(shipment, destination, req.status(), req.reason(), nominal.toEntity(),
+                    measured == null ? null : measured.toEntity(), req.measuredAt());
         }
-        Long loadJobId = boxIntakeService.receive(box).map(LoadJob::getId).orElse(null);
-        return new Measured(result(box, loadJobId), true);
+        boxIntakeService.receive(box);
+        return new Measured(result(box), true);
     }
 
     /** QR unreadable: nothing links this box to a shipment or destination, so it is kept as its own record. */
@@ -119,8 +121,8 @@ public class BoxService {
         return new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message, null);
     }
 
-    private static void checkDimensions(MeasurementCreate req, PalletType pallet) {
-        for (SizeCmDto size : new SizeCmDto[]{req.nominalCm(), req.measuredCm()}) {
+    private static void checkDimensions(PalletType pallet, SizeCmDto... sizes) {
+        for (SizeCmDto size : sizes) {
             if (size == null) continue;
             if (!size.isPositive() || !fitsPallet(size, pallet)) {
                 Map<String, Object> details = new HashMap<>();
@@ -143,10 +145,11 @@ public class BoxService {
                 && (maxHeight == null || size.h().compareTo(maxHeight) <= 0);
     }
 
-    private MeasurementResult result(Box box, Long loadJobId) {
+    private MeasurementResult result(Box box) {
         Destination destination = box.getDestination();
         return new MeasurementResult(box.getId(), box.getTrackingNo(), box.getStatus(), destination.getId(),
-                new Buffer(boxIntakeService.bufferCount(destination), destination.getBufferCapacity()), loadJobId);
+                new Buffer(boxIntakeService.bufferCount(destination), destination.getBufferCapacity()),
+                box.getLoadJob() == null ? null : box.getLoadJob().getId());
     }
 
     @Transactional(readOnly = true)

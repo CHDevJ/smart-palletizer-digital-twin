@@ -1,5 +1,7 @@
 package com.example.demo.domain;
 
 public enum BoxStatus {
-    BUFFERED, ASSIGNED, PLACED, FAILED, REMEASURE_WAITING, REJECTED
+    /** Registered from QR info, not measured yet. */
+    EXPECTED,
+    BUFFERED, PLACED, FAILED, REMEASURE_WAITING, REJECTED
 }

@@ -6,7 +6,6 @@ import com.example.demo.common.ApiException;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.Destination;
 import com.example.demo.domain.Handling;
-import com.example.demo.domain.LoadJob;
 import com.example.demo.domain.MeasurementStatus;
 import com.example.demo.domain.Shipment;
 import com.example.demo.domain.SizeCm;
@@ -57,8 +56,7 @@ public class VirtualBoxGenerator {
                              BigDecimal weightKg, Set<Handling> handling, boolean sizeMismatch) {
     }
 
-    public record Result(long seed, String destinationCode, List<CreatedBox> boxes, List<Long> loadJobIds,
-                         long bufferCount) {
+    public record Result(long seed, String destinationCode, List<CreatedBox> boxes, long bufferCount) {
     }
 
     @Transactional
@@ -73,7 +71,6 @@ public class VirtualBoxGenerator {
         int nextSeq = nextSequence(prefix);
 
         List<CreatedBox> created = new ArrayList<>();
-        List<Long> loadJobIds = new ArrayList<>();
         for (int i = 0; i < request.count(); i++) {
             double[] declared = CATALOG[random.nextInt(CATALOG.length)];
             boolean mismatch = random.nextDouble() < request.mismatchRate();
@@ -87,12 +84,12 @@ public class VirtualBoxGenerator {
                     new Shipment(trackingNo, destination, nominal, weight, handling, "가상 박스"));
             Box box = new Box(shipment, destination, MeasurementStatus.OK, null,
                     size(declared), size(measured), OffsetDateTime.now());
-            boxIntakeService.receive(box).map(LoadJob::getId).ifPresent(loadJobIds::add);
+            boxIntakeService.receive(box);
 
             created.add(new CreatedBox(box.getId(), trackingNo, SizeCmDto.of(nominal), SizeCmDto.of(box.getMeasured()),
                     weight, handling, mismatch));
         }
-        return new Result(seed, destination.getCode(), created, loadJobIds,
+        return new Result(seed, destination.getCode(), created,
                 boxIntakeService.bufferCount(destination));
     }
 

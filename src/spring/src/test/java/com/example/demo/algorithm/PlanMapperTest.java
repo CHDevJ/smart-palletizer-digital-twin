@@ -67,7 +67,7 @@ class PlanMapperTest {
                 new AlgorithmDtos.Placement(2, 1015, 40, 0, 0, 40, 30, 25, 0)),
                 List.of(), new Metrics(0.28, 30.0, 1.0, 0.06, 95), false);
 
-        Plan plan = PlanMapper.toPlan(job, List.of(box1015, box1018), source);
+        Plan plan = PlanMapper.toPlan(job, List.of(box1015, box1018), List.of(source));
 
         assertThat(plan.getStrategy()).isEqualTo(Strategy.C);
         assertThat(plan.getFillRatePct()).isEqualByComparingTo("28.00");
@@ -100,11 +100,32 @@ class PlanMapperTest {
                 new AlgorithmDtos.Placement(2, 1015, 0, 0, 30, 40, 30, 25, 0)),
                 List.of(), new Metrics(0.5, 55.0, 1.0, 0.1, 90), true);
 
-        Plan plan = PlanMapper.toPlan(job, List.of(box1015, box1018), source);
+        Plan plan = PlanMapper.toPlan(job, List.of(box1015, box1018), List.of(source));
 
         assertThat(plan.getLayerCount()).isEqualTo(2);
         assertThat(plan.getPlacements()).extracting(Placement::getLayer).containsExactly(1, 2);
-        assertThat(plan.isPalletFull()).isTrue();
+        assertThat(plan.getPalletCount()).isEqualTo(1);
+    }
+
+    @Test
+    void palletsAreNumberedAndSeqRunsAcrossPallets() {
+        var pallet1 = new AlgorithmDtos.Plan("volume", List.of(
+                new AlgorithmDtos.Placement(1, 1018, 0, 0, 0, 60, 40, 30, 0)),
+                List.of(1015L), new Metrics(0.6, 30.0, 1.0, 0.1, 90), true);
+        var pallet2 = new AlgorithmDtos.Plan("volume", List.of(
+                new AlgorithmDtos.Placement(1, 1015, 0, 0, 0, 40, 30, 25, 0)),
+                List.of(), new Metrics(0.2, 25.0, 1.0, 0.1, 70), false);
+
+        Plan plan = PlanMapper.toPlan(job, List.of(box1015, box1018), List.of(pallet1, pallet2));
+
+        assertThat(plan.getPalletCount()).isEqualTo(2);
+        assertThat(plan.getPlacedCount()).isEqualTo(2);
+        assertThat(plan.getUnplacedBoxIds()).isEmpty();
+        assertThat(plan.getFillRatePct()).isEqualByComparingTo("40.00"); // average
+        assertThat(plan.getStabilityScore()).isEqualTo(70); // worst pallet
+        assertThat(plan.getStackHeightCm()).isEqualByComparingTo("30.0"); // tallest
+        assertThat(plan.getPlacements()).extracting(Placement::getSeq).containsExactly(1, 2);
+        assertThat(plan.getPlacements()).extracting(Placement::getPalletSeq).containsExactly(1, 2);
     }
 
     @Test
@@ -113,7 +134,7 @@ class PlanMapperTest {
                 new AlgorithmDtos.Placement(1, 9999, 0, 0, 0, 10, 10, 10, 0)),
                 List.of(), new Metrics(0.1, 10.0, 1.0, 0.1, 90), false);
 
-        assertThatThrownBy(() -> PlanMapper.toPlan(job, List.of(box1015), source))
+        assertThatThrownBy(() -> PlanMapper.toPlan(job, List.of(box1015), List.of(source)))
                 .isInstanceOf(AlgorithmException.class)
                 .hasFieldOrPropertyWithValue("code", "ALGORITHM_BAD_RESPONSE");
     }

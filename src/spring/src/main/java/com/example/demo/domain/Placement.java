@@ -32,8 +32,13 @@ public class Placement {
     private Plan plan;
 
     /** Order in which the robot places boxes, from 1. */
+    /** Unique within the plan, across pallets. */
     @Column(nullable = false)
     private int seq;
+
+    /** 1-based pallet of the plan this box goes on. */
+    @Column(name = "pallet_seq", nullable = false)
+    private int palletSeq;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "box_id", nullable = false)
@@ -59,11 +64,12 @@ public class Placement {
 
     private Integer layer;
 
-    public Placement(int seq, Box box, Vec3Cm size, Vec3Cm position, int yawDeg, Integer layer) {
+    public Placement(int seq, int palletSeq, Box box, Vec3Cm size, Vec3Cm position, int yawDeg, Integer layer) {
         if (yawDeg != 0 && yawDeg != 90) {
             throw new IllegalArgumentException("yawDeg must be 0 or 90: " + yawDeg);
         }
         this.seq = seq;
+        this.palletSeq = palletSeq;
         this.box = box;
         this.size = size;
         this.position = position;

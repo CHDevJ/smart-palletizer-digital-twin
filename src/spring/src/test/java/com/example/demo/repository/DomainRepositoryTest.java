@@ -99,13 +99,13 @@ class DomainRepositoryTest {
         Plan plan = Plan.builder()
                 .loadJob(job).strategy(Strategy.A).placedCount(1).unplacedBoxIds(List.of())
                 .fillRatePct(bd("75.00")).stabilityScore(83).stackHeightCm(bd("20.0"))
-                .centerOfGravity(vec("20.0", "15.0", "10.0")).palletFull(false)
+                .centerOfGravity(vec("20.0", "15.0", "10.0")).palletCount(1)
                 .build();
-        plan.addPlacement(new Placement(1, box, vec("40.0", "30.0", "20.0"), vec("20.0", "15.0", "0.0"), 0, 1));
+        plan.addPlacement(new Placement(1, 1, box, vec("40.0", "30.0", "20.0"), vec("20.0", "15.0", "0.0"), 0, 1));
         planRepository.save(plan);
         job.confirm(plan);
 
-        Execution execution = new Execution(job, plan);
+        Execution execution = new Execution(job, plan, 1, java.time.LocalDate.of(2026, 12, 18));
         execution.addStep(ExecutionStep.builder().seq(1).box(box).result(StepResult.PLACED)
                 .actualPosition(vec("20.1", "15.0", "0.0")).actualYawDeg(0).positionErrorCm(bd("0.1")).build());
         executionRepository.save(execution);
@@ -122,8 +122,9 @@ class DomainRepositoryTest {
         assertThat(foundPlan.getPlacements()).hasSize(1);
         assertThat(foundPlan.getPlacements().get(0).getPosition().getX()).isEqualByComparingTo("20.0");
 
-        Execution foundExec = executionRepository.findByLoadJobId(job.getId()).orElseThrow();
+        Execution foundExec = executionRepository.findByLoadJobIdOrderByPalletSeqAsc(job.getId()).get(0);
         assertThat(foundExec.getStatus()).isEqualTo(ExecutionStatus.READY);
+        assertThat(foundExec.getPalletId()).isEqualTo("PLT-20261218-" + destA.getCode() + "-01");
         assertThat(foundExec.getSteps()).extracting(ExecutionStep::getResult).containsExactly(StepResult.PLACED);
     }
 

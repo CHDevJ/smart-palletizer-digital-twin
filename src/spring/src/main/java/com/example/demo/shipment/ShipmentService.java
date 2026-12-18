@@ -2,8 +2,10 @@ package com.example.demo.shipment;
 
 import com.example.demo.common.ApiException;
 import com.example.demo.common.PageResponse;
+import com.example.demo.domain.Box;
 import com.example.demo.domain.Destination;
 import com.example.demo.domain.Shipment;
+import com.example.demo.repository.BoxRepository;
 import com.example.demo.repository.DestinationRepository;
 import com.example.demo.repository.ShipmentRepository;
 import com.example.demo.shipment.ShipmentDtos.CreateShipmentsRequest;
@@ -27,6 +29,7 @@ public class ShipmentService {
 
     private final ShipmentRepository shipmentRepository;
     private final DestinationRepository destinationRepository;
+    private final BoxRepository boxRepository;
 
     @Transactional
     public int create(CreateShipmentsRequest request) {
@@ -44,8 +47,10 @@ public class ShipmentService {
             destinations.computeIfAbsent(item.destinationCode(), this::destinationByCode);
         }
         for (ShipmentCreate item : request.items()) {
-            shipmentRepository.save(new Shipment(item.trackingNo(), destinations.get(item.destinationCode()),
-                    item.nominalCm().toEntity(), item.weightKg(), item.handling(), item.contents()));
+            Shipment shipment = shipmentRepository.save(new Shipment(item.trackingNo(),
+                    destinations.get(item.destinationCode()), item.nominalCm().scaledFor(item.trackingNo()).toEntity(),
+                    item.weightKg(), item.handling(), item.contents()));
+            boxRepository.save(Box.expected(shipment));
         }
         return request.items().size();
     }

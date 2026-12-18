@@ -77,8 +77,9 @@ public class Plan {
     @AttributeOverride(name = "z", column = @Column(name = "cog_z", precision = 5, scale = 1))
     private Vec3Cm centerOfGravity;
 
-    @Column(name = "pallet_full", nullable = false)
-    private boolean palletFull;
+    /** Pallets this plan needs; each becomes one execution. */
+    @Column(name = "pallet_count", nullable = false)
+    private int palletCount;
 
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
@@ -90,7 +91,7 @@ public class Plan {
     @Builder
     public Plan(LoadJob loadJob, Strategy strategy, int placedCount, List<Long> unplacedBoxIds,
                 BigDecimal fillRatePct, int stabilityScore, Integer estimatedDurationSec,
-                BigDecimal stackHeightCm, Integer layerCount, Vec3Cm centerOfGravity, boolean palletFull) {
+                BigDecimal stackHeightCm, Integer layerCount, Vec3Cm centerOfGravity, int palletCount) {
         this.loadJob = loadJob;
         this.strategy = strategy;
         this.placedCount = placedCount;
@@ -101,8 +102,12 @@ public class Plan {
         this.stackHeightCm = stackHeightCm;
         this.layerCount = layerCount;
         this.centerOfGravity = centerOfGravity;
-        this.palletFull = palletFull;
+        this.palletCount = palletCount;
         this.createdAt = OffsetDateTime.now();
+    }
+
+    public List<Placement> placementsOn(int palletSeq) {
+        return placements.stream().filter(p -> p.getPalletSeq() == palletSeq).toList();
     }
 
     public void addPlacement(Placement placement) {

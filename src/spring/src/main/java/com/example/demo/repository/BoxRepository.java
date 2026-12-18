@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -20,6 +21,10 @@ public interface BoxRepository extends JpaRepository<Box, Long> {
 
     @EntityGraph(attributePaths = "shipment")
     List<Box> findByLoadJobIdOrderByIdAsc(Long loadJobId);
+
+    /** Boxes no simulation has taken yet. */
+    List<Box> findByDestinationIdAndLoadJobIsNullAndStatusInOrderByIdAsc(Long destinationId,
+                                                                        Collection<BoxStatus> statuses);
 
     long countByLoadJobId(Long loadJobId);
 

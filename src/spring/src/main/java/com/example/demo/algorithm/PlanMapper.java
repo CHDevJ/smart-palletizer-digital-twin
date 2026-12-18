@@ -16,6 +16,7 @@ import com.example.demo.domain.Vec3Cm;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -54,47 +55,63 @@ public final class PlanMapper {
     }
 
     /**
-     * Builds a domain plan from one algorithm plan.
+     * Builds a domain plan from the algorithm plans of its pallets, in pallet order (same mode).
+     * Metrics: fill is the pallet average, stability the worst pallet, height the tallest pallet,
+     * center of gravity is pallet 1's.
      *
      * @throws AlgorithmException if a placement refers to a box that is not in the job
      */
-    public static Plan toPlan(LoadJob job, List<Box> boxes, AlgorithmDtos.Plan source) {
+    public static Plan toPlan(LoadJob job, List<Box> boxes, List<AlgorithmDtos.Plan> pallets) {
         Map<Long, Box> boxById = boxes.stream().collect(Collectors.toMap(Box::getId, Function.identity()));
-        List<AlgorithmDtos.Placement> placements = source.placements() == null ? List.of() : source.placements();
+        List<AlgorithmDtos.Plan> used = pallets.stream()
+                .filter(p -> p.placements() != null && !p.placements().isEmpty()).toList();
+        AlgorithmDtos.Plan last = pallets.get(pallets.size() - 1);
+        List<AlgorithmDtos.Placement> first = used.isEmpty() ? List.of() : used.get(0).placements();
 
-        TreeSet<BigDecimal> layerLevels = placements.stream()
-                .map(p -> cm(p.z()))
-                .collect(Collectors.toCollection(TreeSet::new));
-
+        int layerCount = 0;
+        for (AlgorithmDtos.Plan p : used) {
+            layerCount = Math.max(layerCount, layerLevels(p.placements()).size());
+        }
         Plan plan = Plan.builder()
                 .loadJob(job)
-                .strategy(Strategy.fromAlgorithmMode(source.mode()))
-                .placedCount(placements.size())
-                .unplacedBoxIds(source.unplacedBoxIds())
-                .fillRatePct(BigDecimal.valueOf(source.metrics().fill() * 100).setScale(2, RoundingMode.HALF_UP))
-                .stabilityScore(source.metrics().stabilityScore())
-                .stackHeightCm(cm(source.metrics().height()))
-                .layerCount(placements.isEmpty() ? null : layerLevels.size())
-                .centerOfGravity(centerOfGravity(placements, boxById))
-                .palletFull(source.palletFull())
+                .strategy(Strategy.fromAlgorithmMode(pallets.get(0).mode()))
+                .placedCount(used.stream().mapToInt(p -> p.placements().size()).sum())
+                .unplacedBoxIds(last.unplacedBoxIds()) // what even the next pallet could not take
+                .fillRatePct(BigDecimal.valueOf(used.stream().mapToDouble(p -> p.metrics().fill()).average().orElse(0) * 100)
+                        .setScale(2, RoundingMode.HALF_UP))
+                .stabilityScore(used.stream().mapToInt(p -> p.metrics().stabilityScore()).min().orElse(0))
+                .stackHeightCm(cm(used.stream().mapToDouble(p -> p.metrics().height()).max().orElse(0)))
+                .layerCount(used.isEmpty() ? null : layerCount)
+                .centerOfGravity(centerOfGravity(first, boxById))
+                .palletCount(used.size())
                 .build();
 
-        for (AlgorithmDtos.Placement p : placements) {
-            Box box = boxById.get(p.boxId());
-            if (box == null) {
-                throw new AlgorithmException("ALGORITHM_BAD_RESPONSE",
-                        "적재안에 작업에 없는 상자가 있습니다: " + p.boxId());
+        int seq = 0;
+        for (int i = 0; i < used.size(); i++) {
+            List<AlgorithmDtos.Placement> placements = used.get(i).placements().stream()
+                    .sorted(Comparator.comparingInt(AlgorithmDtos.Placement::order)).toList();
+            TreeSet<BigDecimal> levels = layerLevels(placements);
+            for (AlgorithmDtos.Placement p : placements) {
+                Box box = boxById.get(p.boxId());
+                if (box == null) {
+                    throw new AlgorithmException("ALGORITHM_BAD_RESPONSE",
+                            "적재안에 작업에 없는 상자가 있습니다: " + p.boxId());
+                }
+                plan.addPlacement(new Placement(
+                        ++seq,
+                        i + 1,
+                        box,
+                        new Vec3Cm(cm(p.w()), cm(p.l()), cm(p.h())),
+                        new Vec3Cm(cm(p.x() + p.w() / 2), cm(p.y() + p.l() / 2), cm(p.z())),
+                        p.rot() == 1 ? 90 : 0,
+                        levels.headSet(cm(p.z()), true).size()));
             }
-            int layer = layerLevels.headSet(cm(p.z()), true).size();
-            plan.addPlacement(new Placement(
-                    p.order(),
-                    box,
-                    new Vec3Cm(cm(p.w()), cm(p.l()), cm(p.h())),
-                    new Vec3Cm(cm(p.x() + p.w() / 2), cm(p.y() + p.l() / 2), cm(p.z())),
-                    p.rot() == 1 ? 90 : 0,
-                    layer));
         }
         return plan;
+    }
+
+    private static TreeSet<BigDecimal> layerLevels(List<AlgorithmDtos.Placement> placements) {
+        return placements.stream().map(p -> cm(p.z())).collect(Collectors.toCollection(TreeSet::new));
     }
 
     /** Weighted center of all placed boxes (box centers). */

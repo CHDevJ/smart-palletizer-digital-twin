@@ -5,6 +5,7 @@ import com.example.demo.domain.Box;
 import com.example.demo.domain.Destination;
 import com.example.demo.domain.Execution;
 import com.example.demo.domain.LoadJob;
+import com.example.demo.domain.Placement;
 import com.example.demo.domain.Plan;
 import com.example.demo.domain.SizeCm;
 import com.example.demo.plan.PlanDtos.PlacementDto;
@@ -13,8 +14,10 @@ import com.example.demo.unreal.UnrealDtos.ExecutionAssign;
 import com.example.demo.unreal.UnrealDtos.ExecutionCancel;
 import com.example.demo.unreal.UnrealDtos.LoadJobRef;
 import com.example.demo.unreal.UnrealDtos.PalletSize;
+import com.example.demo.unreal.UnrealDtos.PalletSwapRequest;
 import com.example.demo.unreal.UnrealDtos.PlanPreview;
 import com.example.demo.unreal.UnrealDtos.PreviewCell;
+import com.example.demo.unreal.UnrealDtos.StepAssign;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -57,15 +60,34 @@ public class UnrealNotifier {
     public void plansReady(LoadJob job, List<Plan> plans) {
         List<PreviewCell> cells = plans.stream()
                 .map(p -> new PreviewCell("Cell" + p.getStrategy().name(), p.getId(), p.getStrategy(),
-                        placements(p)))
+                        p.getPalletCount(), p.getPlacements().stream().map(PlacementDto::of).toList()))
                 .toList();
         publish("plan.preview", new PlanPreview(job.getId(), job.getDestination().getId(), cells));
     }
 
-    /** Confirmed: close the comparison view and hand the plan to the robot. */
-    public void confirmed(Execution execution) {
-        publish("plan.preview.clear", new LoadJobRef(execution.getLoadJob().getId()));
-        publish("execution.assign", assign(execution));
+    /** Confirmed: close the comparison view and hand pallet 1 to the robot. */
+    public void confirmed(Execution first) {
+        publish("plan.preview.clear", new LoadJobRef(first.getLoadJob().getId()));
+        publish("execution.assign", assign(first));
+    }
+
+    /** After a pallet swap: the next pallet of the same plan. */
+    public void assignNext(Execution next) {
+        publish("execution.assign", assign(next));
+    }
+
+    public void stepAssign(Execution e, Placement p) {
+        publish("step.assign", stepAssignOf(e, p));
+    }
+
+    StepAssign stepAssignOf(Execution e, Placement p) {
+        return new StepAssign(e.getId(), p.getSeq(), p.getBox().getId());
+    }
+
+    /** @param next null when this was the last pallet */
+    public void palletSwapRequest(Execution done, Execution next) {
+        publish("pallet.swap.request", new PalletSwapRequest(done.getLoadJob().getDestination().getId(), done.getId(),
+                done.getPalletId(), next == null ? null : next.getPalletId()));
     }
 
     /** @param executionId null when the job was cancelled before confirmation */
@@ -80,13 +102,10 @@ public class UnrealNotifier {
         LoadJob job = e.getLoadJob();
         Long destinationId = job.getDestination().getId();
         return new ExecutionAssign(e.getId(), job.getId(), e.getPlan().getId(), e.getPlan().getStrategy(),
-                destinationId, gateway.robotId(destinationId), e.getPalletId(),
+                destinationId, gateway.robotId(destinationId), e.getPalletId(), e.getPalletSeq(),
+                e.getPlan().getPalletCount(),
                 new PalletSize(job.getPalletType().getLengthCm(), job.getPalletType().getWidthCm()),
-                placements(e.getPlan()));
-    }
-
-    private static List<PlacementDto> placements(Plan plan) {
-        return plan.getPlacements().stream().map(PlacementDto::of).toList();
+                e.placements().stream().map(PlacementDto::of).toList());
     }
 
     private void publish(String type, Object data) {
