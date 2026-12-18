@@ -817,7 +817,7 @@ components:
         destinationId: { type: integer, example: 3 }
         status: { $ref: '#/components/schemas/ExecutionStatus' }
         robotId: { type: string, nullable: true, example: robot-03 }
-        palletId: { type: string, nullable: true, example: PLT-20261215-0003 }
+        palletId: { type: string, nullable: true, description: '확정할 때 백엔드가 만듦. PLT-yyyyMMdd-{executionId 4자리}', example: PLT-20261215-0301 }
         progress:
           type: object
           required: [done, failed, total]

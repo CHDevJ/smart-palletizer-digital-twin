@@ -96,7 +96,7 @@ class ExecutionApiTest {
         job.confirm(plan);
         Execution execution = new Execution(job, plan);
         if (started) {
-            execution.start("robot-01", "PLT-1");
+            execution.start("robot-01");
             execution.addStep(ExecutionStep.builder().seq(1).box(boxes[0]).result(StepResult.PLACED)
                     .actualPosition(vec("5.1", "5.0", "0.0")).actualYawDeg(0).positionErrorCm(bd("0.1")).build());
             execution.addStep(ExecutionStep.builder().seq(2).box(boxes[1]).result(StepResult.FAILED)

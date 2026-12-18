@@ -8,6 +8,7 @@
 - 아직 없음: `control`, `pallet.swap.request`(보낼 API가 없음), 서버의 5초 재전송과 15초 ping, 언리얼 연결 여러 개(마지막 연결 하나만 씀)
 - 언리얼이 연결돼 있지 않을 때 생긴 메시지는 버린다. 다시 연결하면 `hello`로 실행 지시만 다시 받는다
 - `robotId`는 `hello`의 `robots`에서 도착지별로 기억한다. 없으면 `null`
+- `palletId`는 백엔드가 확정할 때 만들어 `execution.assign`으로 보낸다(DT-33). `execution.started`의 값으로 덮어쓰지 않는다
 - `meshCode`는 아직 정하는 곳이 없어서 `null`
 - 같은 `boxId`로 `box.spawn`이 두 번 올 수 있다(`REMEASURE` 뒤 `OK`로 다시 재면 같은 상자를 덮어씀). 두 번째는 갱신으로 처리한다
 - 다시 연결할 때 `hello`의 `runningExecutionId`, `lastReportedSeq`는 아직 쓰지 않는다. 진행 중이던 실행도 `execution.assign` 전체를 다시 보낸다. 이미 보고한 `seq`를 다시 보내면 `ok: false`, `STEP_ALREADY_REPORTED`가 오므로 언리얼은 이를 성공으로 보거나 보고한 `seq`를 건너뛴다. `execution.started`, `execution.completed`를 다시 보내면 `ok: true`
@@ -82,7 +83,7 @@
   "data": {
     "buffers": [ { "destinationId": 3, "count": 4, "capacity": 10, "full": false } ],
     "robots": [ { "robotId": "robot-03", "state": "IDLE" } ],
-    "pallets": [ { "destinationId": 3, "palletId": "PLT-20261215-0003", "boxCount": 0 } ],
+    "pallets": [ { "destinationId": 3, "palletId": "PLT-20261215-0301", "boxCount": 0 } ],
     "paused": false,
     "speed": 1.0
   }
@@ -142,6 +143,7 @@
     "strategy": "B",
     "destinationId": 3,
     "robotId": "robot-03",
+    "palletId": "PLT-20261215-0301",
     "pallet": { "lengthCm": 110.0, "widthCm": 110.0 },
     "placements": [
       {
@@ -168,6 +170,8 @@
 ```
 `placements`는 `GET /plans/{planId}`와 같은 형식이다. 좌표는 팔레트 기준 cm라서 언리얼에서 변환 없이 쓴다.
 
+`palletId`는 백엔드가 적재안을 확정할 때 만든다(Jira DT-33). 형식은 `PLT-yyyyMMdd-0000`이고, 날짜는 확정한 날, 숫자는 `executionId` 4자리다. 실행 하나가 팔레트 하나다. 언리얼은 이 값을 `execution.started`와 `pallet.swapped`에 그대로 돌려준다.
+
 ### execution.cancel (백엔드 → 언리얼)
 ```json
 { "type": "execution.cancel", "msgId": "be-000046", "sentAt": "2026-12-15T09:31:50+09:00", "data": { "executionId": 301, "reasonCode": "CANCELLED_BY_WEB" } }
@@ -179,9 +183,10 @@
   "type": "execution.started",
   "msgId": "ue-000120",
   "sentAt": "2026-12-15T09:32:00+09:00",
-  "data": { "executionId": 301, "robotId": "robot-03", "palletId": "PLT-20261215-0003" }
+  "data": { "executionId": 301, "robotId": "robot-03", "palletId": "PLT-20261215-0301" }
 }
 ```
+`palletId`는 `execution.assign`에서 받은 값을 그대로 넣는다. 백엔드는 이 값으로 덮어쓰지 않는다.
 
 ### step.result (언리얼 → 백엔드)
 ```json
@@ -221,7 +226,7 @@
   "type": "pallet.swap.request",
   "msgId": "be-000050",
   "sentAt": "2026-12-15T09:37:12+09:00",
-  "data": { "destinationId": 3, "palletId": "PLT-20261215-0003", "executionId": 301 }
+  "data": { "destinationId": 3, "palletId": "PLT-20261215-0301", "executionId": 301 }
 }
 ```
 
@@ -231,9 +236,10 @@
   "type": "pallet.swapped",
   "msgId": "ue-000141",
   "sentAt": "2026-12-15T09:38:30+09:00",
-  "data": { "destinationId": 3, "removedPalletId": "PLT-20261215-0003", "newPalletId": "PLT-20261215-0011", "executionId": 301, "forkliftId": "forklift-01" }
+  "data": { "destinationId": 3, "removedPalletId": "PLT-20261215-0301", "newPalletId": "PLT-20261215-0302", "executionId": 301, "forkliftId": "forklift-01" }
 }
 ```
+`removedPalletId`는 끝난 실행의 `palletId`, `newPalletId`는 다음 실행(`execution.assign`)의 `palletId`다. 다음 실행을 아직 받지 않았으면 `null`로 보낸다.
 
 ### control (백엔드 → 언리얼)
 ```json

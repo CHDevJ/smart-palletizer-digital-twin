@@ -56,7 +56,7 @@ public class UnrealInboundService {
         if (e.getStatus() != ExecutionStatus.READY) {
             throw new UnrealException("EXECUTION_NOT_READY", "execution is " + e.getStatus());
         }
-        e.start(m.robotId(), m.palletId());
+        e.start(m.robotId());
         e.getLoadJob().changeStatus(LoadJobStatus.EXECUTING);
     }
 

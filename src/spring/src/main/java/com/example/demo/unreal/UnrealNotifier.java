@@ -80,7 +80,7 @@ public class UnrealNotifier {
         LoadJob job = e.getLoadJob();
         Long destinationId = job.getDestination().getId();
         return new ExecutionAssign(e.getId(), job.getId(), e.getPlan().getId(), e.getPlan().getStrategy(),
-                destinationId, gateway.robotId(destinationId),
+                destinationId, gateway.robotId(destinationId), e.getPalletId(),
                 new PalletSize(job.getPalletType().getLengthCm(), job.getPalletType().getWidthCm()),
                 placements(e.getPlan()));
     }

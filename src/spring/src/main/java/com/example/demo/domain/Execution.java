@@ -19,7 +19,9 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -68,9 +70,14 @@ public class Execution {
         this.status = ExecutionStatus.READY;
     }
 
-    public void start(String robotId, String palletId) {
+    /** Called once right after save, because the ID uses the generated execution id. */
+    public void assignPallet(LocalDate day) {
+        this.palletId = "PLT-%s-%04d".formatted(day.format(DateTimeFormatter.BASIC_ISO_DATE), id);
+    }
+
+    /** The pallet ID stays the one the server assigned; Unreal only echoes it back. */
+    public void start(String robotId) {
         this.robotId = robotId;
-        this.palletId = palletId;
         this.status = ExecutionStatus.RUNNING;
         this.startedAt = OffsetDateTime.now();
     }

@@ -44,7 +44,7 @@ public final class UnrealDtos {
     }
 
     public record ExecutionAssign(Long executionId, Long loadJobId, Long planId, Strategy strategy,
-                                  Long destinationId, String robotId, PalletSize pallet,
+                                  Long destinationId, String robotId, String palletId, PalletSize pallet,
                                   List<PlacementDto> placements) {
     }
 

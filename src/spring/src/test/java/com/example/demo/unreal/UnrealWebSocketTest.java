@@ -26,6 +26,8 @@ import org.springframework.web.socket.WebSocketSession;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -98,6 +100,9 @@ class UnrealWebSocketTest {
         assertThat(assign.at("/data/strategy").asString()).isEqualTo("B");
         assertThat(assign.at("/data/placements")).hasSize(3);
         assertThat(assign.at("/data/pallet/lengthCm").isNumber()).isTrue();
+        String palletId = assign.at("/data/palletId").asString();
+        assertThat(palletId).isEqualTo("PLT-%s-%04d".formatted(
+                LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE), executionId));
 
         // reconnect: hello sends the unfinished assign again
         sent.clear();
@@ -138,6 +143,7 @@ class UnrealWebSocketTest {
         MvcTestResult detail = mvc.get().uri("/api/v1/executions/{id}", executionId).exchange();
         assertThat(detail).hasStatusOk();
         assertThat(detail).bodyJson().extractingPath("$.status").isEqualTo("COMPLETED");
+        assertThat(detail).bodyJson().extractingPath("$.palletId").isEqualTo(palletId); // not Unreal's "PLT-1"
         assertThat(detail).bodyJson().extractingPath("$.steps[0].positionErrorCm").isEqualTo(0.5);
         assertThat(detail).bodyJson().extractingPath("$.steps[1].errorCode").isEqualTo("GRIP_FAILED");
 

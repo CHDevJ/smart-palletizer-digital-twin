@@ -102,3 +102,8 @@
   - 언리얼 `box.spawn`은 QR을 못 읽은 `REJECTED` 상자를 도착지 null로 보냄
   - 기존 PostgreSQL DB는 `ddl-auto=update`가 NOT NULL·enum 검사 제약을 풀지 않아서 직접 고쳐야 함:
     `ALTER TABLE box ALTER COLUMN destination_id DROP NOT NULL, ALTER COLUMN nominal_w DROP NOT NULL, ALTER COLUMN nominal_d DROP NOT NULL, ALTER COLUMN nominal_h DROP NOT NULL; ALTER TABLE box DROP CONSTRAINT IF EXISTS box_status_check;`
+- Spring 파레트 ID 생성과 `execution.assign` 전달 (Jira DT-33, DT-17 질문)
+  - 적재안을 확정해 실행을 만들 때 `PLT-yyyyMMdd-0000`(확정한 날 + `executionId` 4자리)을 만듦. 실행 하나가 팔레트 하나
+  - `execution.assign`의 `data.palletId`로 보냄. 실행 조회 API에도 같은 값
+  - 언리얼이 `execution.started`로 보낸 `palletId`로 덮어쓰지 않음
+  - `pallet.swapped`는 아직 `ack`만 함. 문서에 `newPalletId` = 다음 실행의 `palletId`(아직 없으면 null)로 적음
