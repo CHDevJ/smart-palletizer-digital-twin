@@ -167,21 +167,21 @@ class UnrealWebSocketTest {
         assertThat(sent.get(sent.size() - 1).at("/data/error/code").asString()).isEqualTo("BAD_MESSAGE");
     }
 
-    /** Plan: box 1 on the floor, box 2 on top of box 1, box 3 on the floor beside them. */
+    /** Plan: box 1 on the floor, box 2 on top of box 1, box 3 on the floor right next to box 1 (same height). */
     @Test
     void boxOnTopWaitsForItsSupportAndIsReplannedWhenTheSupportIsRejected() throws Exception {
         doAnswer(inv -> {
             AlgorithmDtos.PlanRequest r = inv.getArgument(0);
-            if (!r.fixed().isEmpty()) { // re-plan around the boxes that keep their spot: box 2 moves to the floor
+            if (!r.fixed().isEmpty()) { // re-plan: box 2 moves onto box 3, still hanging 1/3 over the hole of box 1
                 return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
-                        List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 80, 0, 0, 30, 20, 10, 0)),
+                        List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 20, 0, 10, 30, 20, 10, 0)),
                         List.of(), new AlgorithmDtos.Metrics(0.3, 10.0, 1.0, 0.1, 80), false)));
             }
             long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId(), b3 = r.boxes().get(2).boxId();
             List<AlgorithmDtos.Plan> plans = r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode, List.of(
                     new AlgorithmDtos.Placement(1, b1, 0, 0, 0, 30, 20, 10, 0),
                     new AlgorithmDtos.Placement(2, b2, 0, 0, 10, 30, 20, 10, 0),
-                    new AlgorithmDtos.Placement(3, b3, 40, 0, 0, 30, 20, 10, 0)),
+                    new AlgorithmDtos.Placement(3, b3, 30, 0, 0, 30, 20, 10, 0)),
                     List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList();
             return new AlgorithmDtos.PlanResponse(r.loadJobId(), plans);
         }).when(algorithmClient).plan(any());
@@ -202,20 +202,21 @@ class UnrealWebSocketTest {
         assertThat(ok(receive("step.result", step(executionId, 3, b3, "PLACED", null)))).isTrue();
         assertThat(stepAssigns(executionId)).hasSize(1);
 
-        // box 1 is rejected: box 2 lost its support, is re-planned onto the floor and sent with its new spot
+        // box 1 is rejected: box 2 lost its support, is re-planned onto box 3 and sent with its new spot.
+        // The rejected box under part of its new spot must not count as a support it waits for.
         assertThat(measure(b1, "REJECT", "\"SIZE_MISMATCH\"")).hasStatus(201);
         assertThat(boxRepository.findById(b1).orElseThrow().getStatus()).isEqualTo(BoxStatus.REJECTED);
         JsonNode moved = lastStepAssign(executionId);
         assertThat(moved.at("/data/boxId").asLong()).isEqualTo(b2);
-        assertThat(moved.at("/data/positionCm/x").asDouble()).isEqualTo(95.0);
-        assertThat(moved.at("/data/positionCm/z").asDouble()).isEqualTo(0.0);
+        assertThat(moved.at("/data/positionCm/x").asDouble()).isEqualTo(35.0);
+        assertThat(moved.at("/data/positionCm/z").asDouble()).isEqualTo(10.0);
         assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
 
         assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isPresent();
         assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
         MvcTestResult detail = mvc.get().uri("/api/v1/executions/{id}", executionId).exchange();
         assertThat(detail).bodyJson().extractingPath("$.steps[?(@.seq == 1)].errorCode").asArray().containsExactly("BOX_REJECTED");
-        assertThat(detail).bodyJson().extractingPath("$.placements[?(@.seq == 2)].positionCm.x").asArray().containsExactly(95.0);
+        assertThat(detail).bodyJson().extractingPath("$.placements[?(@.seq == 2)].positionCm.x").asArray().containsExactly(35.0);
         assertThat(boxRepository.countByDestinationIdAndStatus(w3.getId(), BoxStatus.PLACED)).isEqualTo(2);
     }
 

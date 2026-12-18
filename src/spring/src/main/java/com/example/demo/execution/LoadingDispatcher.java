@@ -45,6 +45,8 @@ public class LoadingDispatcher {
 
     /** Two faces touch when their heights differ by less than this (cm, plan values have one decimal). */
     private static final BigDecimal TOUCH_CM = new BigDecimal("0.05");
+    /** Below this share of its footprint on boxes that are still there, a box is re-planned (algorithm's lowest limit). */
+    private static final double MIN_SUPPORT = 0.6;
 
     private final ExecutionRepository executionRepository;
     private final LoadJobRepository loadJobRepository;
@@ -79,7 +81,8 @@ public class LoadingDispatcher {
         Optional<Placement> next = placements.stream()
                 .filter(p -> !reported.contains(p.getSeq()))
                 .filter(p -> p.getBox().getStatus() == BoxStatus.BUFFERED)
-                .filter(p -> supporters(p, placements).stream().allMatch(s -> s.getBox().getStatus() == BoxStatus.PLACED))
+                .filter(p -> supporters(p, placements).stream().filter(s -> !isOut(s))
+                        .allMatch(s -> s.getBox().getStatus() == BoxStatus.PLACED))
                 .min(Comparator.comparingInt(Placement::getSeq));
         if (next.isPresent()) {
             e.dispatched(next.get().getSeq());
@@ -101,14 +104,14 @@ public class LoadingDispatcher {
         Set<Placement> out = new HashSet<>();
         List<Placement> stranded = new ArrayList<>();
         for (Placement p : placements.stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
-            BoxStatus status = p.getBox().getStatus();
-            if (status == BoxStatus.REJECTED || status == BoxStatus.FAILED) {
+            if (isOut(p)) {
                 out.add(p);
                 if (!reported.contains(p.getSeq())) {
-                    skip(e, p, "BOX_" + status.name());
+                    skip(e, p, "BOX_" + p.getBox().getStatus().name());
                 }
-            } else if (!reported.contains(p.getSeq())
-                    && supporters(p, placements).stream().anyMatch(s -> out.contains(s) || stranded.contains(s))) {
+            } else if (!reported.contains(p.getSeq()) && p.getPosition().getZ().signum() > 0
+                    && supportRatio(p, supporters(p, placements).stream()
+                    .filter(s -> !out.contains(s) && !stranded.contains(s)).toList()) < MIN_SUPPORT) {
                 stranded.add(p);
             }
         }
@@ -137,6 +140,25 @@ public class LoadingDispatcher {
                 PlanMapper.moveTo(p, spot);
             }
         }
+    }
+
+    /** Not coming onto the pallet any more. */
+    private static boolean isOut(Placement p) {
+        BoxStatus status = p.getBox().getStatus();
+        return status == BoxStatus.REJECTED || status == BoxStatus.FAILED;
+    }
+
+    private static double supportRatio(Placement p, List<Placement> below) {
+        double area = below.stream().mapToDouble(q -> overlapLength(p, q, true) * overlapLength(p, q, false)).sum();
+        return area / (p.getSize().getX().doubleValue() * p.getSize().getY().doubleValue());
+    }
+
+    private static double overlapLength(Placement a, Placement b, boolean xAxis) {
+        double ca = (xAxis ? a.getPosition().getX() : a.getPosition().getY()).doubleValue();
+        double cb = (xAxis ? b.getPosition().getX() : b.getPosition().getY()).doubleValue();
+        double ha = (xAxis ? a.getSize().getX() : a.getSize().getY()).doubleValue() / 2;
+        double hb = (xAxis ? b.getSize().getX() : b.getSize().getY()).doubleValue() / 2;
+        return Math.max(0, Math.min(ca + ha, cb + hb) - Math.max(ca - ha, cb - hb));
     }
 
     private static void skip(Execution e, Placement p, String errorCode) {
