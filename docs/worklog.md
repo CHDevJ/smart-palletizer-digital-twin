@@ -102,8 +102,13 @@
   - 언리얼 `box.spawn`은 QR을 못 읽은 `REJECTED` 상자를 도착지 null로 보냄
   - 기존 PostgreSQL DB는 `ddl-auto=update`가 NOT NULL·enum 검사 제약을 풀지 않아서 직접 고쳐야 함:
     `ALTER TABLE box ALTER COLUMN destination_id DROP NOT NULL, ALTER COLUMN nominal_w DROP NOT NULL, ALTER COLUMN nominal_d DROP NOT NULL, ALTER COLUMN nominal_h DROP NOT NULL; ALTER TABLE box DROP CONSTRAINT IF EXISTS box_status_check;`
-- Spring 파레트 ID 생성과 `execution.assign` 전달 (Jira DT-33, DT-17 질문)
-  - 적재안을 확정해 실행을 만들 때 `PLT-yyyyMMdd-0000`(확정한 날 + `executionId` 4자리)을 만듦. 실행 하나가 팔레트 하나
-  - `execution.assign`의 `data.palletId`로 보냄. 실행 조회 API에도 같은 값
-  - 언리얼이 `execution.started`로 보낸 `palletId`로 덮어쓰지 않음
-  - `pallet.swapped`는 아직 `ack`만 함. 문서에 `newPalletId` = 다음 실행의 `palletId`(아직 없으면 null)로 적음
+- Spring 적재 전 시뮬레이션과 서버 주도 실제 적재 (Jira DT-34, DT-33 포함)
+  - `POST /shipments`가 상자(`EXPECTED`)도 만듦. 측정값은 같은 상자를 채움. 실물(`9000…`)은 2배로 저장
+  - `POST /load-jobs` = 도착지 시뮬레이션: 등록됐고 아직 안 묶인 상자 전체. 버퍼 10개 자동 적재 작업 제거
+  - 알고리즘을 못 놓은 상자로 반복 호출해 파레트 여러 개(`palletCount`, 배치마다 `palletSeq`). 남은 상자가 어디에도 안 들어가면(422 `PLAN_INFEASIBLE`) 미적재
+  - 확정하면 파레트마다 실행, 팔레트 ID `PLT-yyyyMMdd-{도착지}-{순번}`. 파레트 1만 `execution.assign`
+  - `LoadingDispatcher`: 상자 도착·`step.result`·`execution.started` 때 아래가 다 놓인 상자를 `step.assign`(좌표 포함)으로 하나씩. 파레트가 끝나면 실행 완료 + `pallet.swap.request`, `pallet.swapped`를 받으면 다음 파레트 `execution.assign`
+  - 불량·실패 상자 위 상자는 알고리즘 `fixed`로 재계산(휴리스틱만). 실패하면 `SKIPPED`(`NO_SUPPORT`)
+  - `execution.completed`는 확인용(서버가 끝냄). 새 오류 코드 `STEP_NOT_ASSIGNED`, `EXECUTION_NOT_FINISHED`, `PLAN_EMPTY`, `NO_BOXES`, `BOX_NOT_AVAILABLE`
+  - 아직 안 한 것: 재계산을 잠금 안에서 부름(약 1초), 재계산된 상자의 `layer`는 null, 가상 박스 생성기(`/dev/virtual-boxes`)는 DT-35 스크립트가 생기면 지움
+  - 기존 PostgreSQL DB는 스키마가 바뀌어서(`execution.load_job_id` unique 해제, `box.measured_at` NULL 허용, 새 컬럼, 상태 값) 초기화해야 함

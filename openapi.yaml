@@ -310,8 +310,12 @@ paths:
                   total: { type: integer }
     post:
       tags: [load-jobs]
-      summary: 수동으로 적재 작업 생성
-      description: 버퍼가 덜 찼어도 웹에서 만들 수 있습니다. `boxIds`를 비우면 그 행선지 버퍼의 상자를 모두 묶습니다.
+      summary: 시뮬레이션 시작 (도착지의 적재 작업 생성)
+      description: |
+        DT-34: 적재 전에 도착지마다 한 번 부릅니다. 그 도착지에 등록됐고(`EXPECTED`, 측정됐으면 `BUFFERED`) 아직 다른 적재 작업에 들어가지 않은 상자를 모두 묶어
+        규격 크기(측정됐으면 실측 크기)로 적재안 3개를 계산합니다. 안마다 팔레트가 여러 개일 수 있습니다.
+        `boxIds`로 일부만 고를 수 있습니다. 묶을 상자가 없으면 400 `NO_BOXES`, 고른 상자 중 없거나 이미 묶인 상자가 있으면 400 `BOX_NOT_AVAILABLE`.
+        버퍼가 차서 적재 작업이 자동으로 생기는 흐름은 없어졌습니다.
       requestBody:
         required: true
         content:
@@ -352,7 +356,8 @@ paths:
       summary: 적재안 3개 생성 요청 (비동기)
       description: |
         요청 본문은 없습니다. Spring이 바로 202를 돌려주고, 뒤에서 알고리즘 서버의 `POST /plan`을 부릅니다.
-        완료는 SSE `plan.generated`(실패는 `plan.failed`)로 알립니다. 버퍼가 차서 자동으로 생긴 작업은 서버가 바로 시작합니다.
+        완료는 SSE `plan.generated`(실패는 `plan.failed`)로 알립니다. `POST /load-jobs`로 만든 작업은 서버가 바로 시작합니다.
+        알고리즘은 한 번에 팔레트 하나를 계산하므로, 못 놓은 상자로 다시 불러 팔레트 2, 3…을 만듭니다(안마다).
         다시 부르면 기존 적재안을 지우고 새로 만듭니다(확정 전에만 가능).
       parameters:
         - $ref: '#/components/parameters/LoadJobIdPath'
@@ -410,7 +415,7 @@ paths:
     post:
       tags: [confirm]
       summary: 적재안 확정, 실행 생성
-      description: 확정하면 서버가 실행(execution)을 만들고 언리얼에 WebSocket `execution.assign`을 보냅니다. 적재 작업 하나는 한 번만 확정할 수 있습니다. 취소된 작업도 `PLAN_ALREADY_CONFIRMED`(409)입니다. `confirmedBy`, `memo`는 아직 저장하지 않습니다.
+      description: 확정하면 서버가 적재안의 팔레트마다 실행(execution)을 하나씩 만들고 언리얼에 파레트 1의 WebSocket `execution.assign`을 보냅니다. 응답의 `executionId`는 파레트 1의 실행입니다. 놓을 상자가 없는 안은 409 `PLAN_EMPTY`. 적재 작업 하나는 한 번만 확정할 수 있습니다. 취소된 작업도 `PLAN_ALREADY_CONFIRMED`(409)입니다. `confirmedBy`, `memo`는 아직 저장하지 않습니다.
       parameters:
         - $ref: '#/components/parameters/LoadJobIdPath'
       requestBody:
@@ -689,8 +694,11 @@ components:
         measuredAt: { type: string, format: date-time }
     BoxStatus:
       type: string
-      enum: [BUFFERED, ASSIGNED, PLACED, FAILED, REMEASURE_WAITING, REJECTED]
-      description: BUFFERED → ASSIGNED → PLACED / FAILED. REMEASURE·REJECT 상자는 버퍼에 들어가지 않음. REJECTED는 불량(비전 판정 REJECT)
+      enum: [EXPECTED, BUFFERED, PLACED, FAILED, REMEASURE_WAITING, REJECTED]
+      description: |
+        EXPECTED(QR 정보 등록, 측정 전) → BUFFERED(측정 OK, 버퍼에서 대기) → PLACED / FAILED.
+        REMEASURE·REJECT 상자는 버퍼에 들어가지 않음. REJECTED는 불량(비전 판정 REJECT).
+        어느 적재 작업(시뮬레이션)에 들어갔는지는 상태가 아니라 `loadJobId`로 봅니다(ASSIGNED 없어짐, DT-34)
     MeasurementResult:
       type: object
       required: [boxId, trackingNo, status, destinationId, buffer, loadJobId]
@@ -707,7 +715,7 @@ components:
           properties:
             count: { type: integer, example: 10 }
             capacity: { type: integer, example: 10 }
-        loadJobId: { type: integer, nullable: true, description: 이 상자로 버퍼가 차서 적재 작업이 생겼을 때만 값이 있음, example: 42 }
+        loadJobId: { type: integer, nullable: true, description: 이 상자를 넣은 시뮬레이션(적재 작업). 아직 없으면 null, example: 42 }
     Box:
       type: object
       required: [boxId, trackingNo, destinationId, destinationCode, status, nominalCm, measuredAt]
@@ -744,7 +752,7 @@ components:
         createdAt: { type: string, format: date-time }
         boxCount: { type: integer, example: 10 }
         confirmedPlanId: { type: integer, nullable: true }
-        executionId: { type: integer, nullable: true }
+        executionId: { type: integer, nullable: true, description: 파레트 1의 실행 }
     LoadJobBox:
       type: object
       required: [boxId, trackingNo, sizeCm, handling]
@@ -780,13 +788,14 @@ components:
         stackHeightCm: { type: number, example: 100.0 }
         layerCount: { type: integer, nullable: true, example: 4 }
         centerOfGravityCm: { allOf: [ { $ref: '#/components/schemas/Vec3Cm' } ], nullable: true }
-        palletFull: { type: boolean, description: 알고리즘 서버의 pallet_full. true면 이 안 끝에 팔레트가 꽉 참 }
+        palletCount: { type: integer, description: 이 안에 필요한 팔레트 수. 확정하면 팔레트마다 실행이 하나씩 생김 (DT-34) }
     Placement:
       type: object
       description: 상자 하나의 배치. 언리얼 WebSocket 메시지에서도 같은 형식
-      required: [seq, boxId, sizeCm, positionCm, yawDeg]
+      required: [seq, palletSeq, boxId, sizeCm, positionCm, yawDeg]
       properties:
-        seq: { type: integer, minimum: 1, description: 로봇이 놓는 순서 }
+        seq: { type: integer, minimum: 1, description: 적재안 전체에서 이어지는 번호. 실제로 놓는 순서는 서버가 step.assign으로 정함 }
+        palletSeq: { type: integer, minimum: 1, description: 몇 번째 팔레트인지 }
         boxId: { type: integer }
         meshCode: { type: string, nullable: true }
         sizeCm: { allOf: [ { $ref: '#/components/schemas/Vec3Cm' } ], description: 회전을 반영한 x·y·z 방향 크기 }
@@ -817,7 +826,7 @@ components:
         destinationId: { type: integer, example: 3 }
         status: { $ref: '#/components/schemas/ExecutionStatus' }
         robotId: { type: string, nullable: true, example: robot-03 }
-        palletId: { type: string, nullable: true, description: '확정할 때 백엔드가 만듦. PLT-yyyyMMdd-{executionId 4자리}', example: PLT-20261215-0301 }
+        palletId: { type: string, nullable: true, description: '확정할 때 백엔드가 팔레트마다 만듦. PLT-yyyyMMdd-{도착지}-{팔레트 순번 2자리}', example: PLT-20261215-C-01 }
         progress:
           type: object
           required: [done, failed, total]
