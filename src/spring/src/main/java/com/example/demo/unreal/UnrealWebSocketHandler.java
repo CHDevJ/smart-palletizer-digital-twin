@@ -71,8 +71,8 @@ public class UnrealWebSocketHandler extends TextWebSocketHandler {
                 case "step.result" -> progress = inbound.step(data(in, StepReport.class));
                 case "execution.completed" -> progress = inbound.completed(data(in, ExecutionCompleted.class));
                 case "pallet.swapped" -> inbound.palletSwapped(data(in, PalletSwapped.class));
-                // shortcut: acked only; buffer reconciliation is not done yet.
-                case "state.snapshot" -> {
+                // shortcut: acked only; buffer reconciliation is not done yet. pallet.shot: the picture itself comes by HTTP
+                case "state.snapshot", "pallet.shot" -> {
                 }
                 default -> throw new UnrealException("UNKNOWN_TYPE", "unknown type " + in.type());
             }

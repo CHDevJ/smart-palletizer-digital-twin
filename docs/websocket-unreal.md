@@ -28,7 +28,7 @@
 
 ## 구현 상태 (2026-12-18, Jira DT-31·DT-34)
 - 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel`, `step.assign`, `pallet.swap.request`, `control` 보내기. `hello`, `execution.started`, `step.result`, `execution.completed`, `pallet.swapped` 처리. 받은 메시지마다 `ack`
-- `ack`만 하고 처리 안 함: `state.snapshot`
+- `ack`만 하고 처리 안 함: `state.snapshot`, `pallet.shot`(사진 촬영 신호. 사진 파일은 HTTP `PUT /api/v1/plans/{planId}/pallets/{palletSeq}/image`로 올림, DT-42)
 - 아직 없음: 서버의 5초 재전송과 15초 ping, 언리얼 연결 여러 개(마지막 연결 하나만 씀)
 - 언리얼이 연결돼 있지 않을 때 생긴 메시지는 버린다. 다시 연결하면 `hello`로 도착지마다 진행 중인 파레트의 `execution.assign`과, 결과를 아직 안 받은 `step.assign`을 다시 받는다
 - `robotId`는 `hello`의 `robots`에서 도착지별로 기억한다. 없으면 `null`

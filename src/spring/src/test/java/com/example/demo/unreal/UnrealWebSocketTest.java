@@ -168,6 +168,7 @@ class UnrealWebSocketTest {
 
         assertThat(errorCode(receive("execution.started", "{\"executionId\":999999}"))).isEqualTo("EXECUTION_NOT_FOUND");
         assertThat(errorCode(receive("pallet.explode", "{}"))).isEqualTo("UNKNOWN_TYPE");
+        assertThat(ok(receive("pallet.shot", "{\"loadJobId\":1,\"planId\":3,\"palletNo\":1,\"palletCount\":1}"))).isTrue();
         assertThat(errorCode(receive("step.result", null))).isEqualTo("BAD_MESSAGE");
         handler.handleMessage(session, new TextMessage("not json"));
         assertThat(sent.get(sent.size() - 1).at("/data/error/code").asString()).isEqualTo("BAD_MESSAGE");

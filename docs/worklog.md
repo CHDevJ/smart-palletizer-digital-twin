@@ -128,3 +128,7 @@
 - Spring as-is/to-be 비교 `GET /load-jobs/{id}/comparison` (Jira DT-41, DT-40 위, 기준 "가. 실측 없이")
   - as-is: 확정 안(신고 크기) 자리에 실측 상자를 놓았을 때 겹침·파레트 이탈·높이 초과 상자 수. to-be: 실측 크기로 같은 모드 재계산(파레트 수·놓은 수·적재율)
   - 아직 안 한 것: 부를 때마다 알고리즘을 다시 부름(저장 안 함). 회전은 계획의 긴 변 방향으로만 맞춤
+- Spring 적재안 파레트 사진 `PUT/GET /plans/{planId}/pallets/{palletSeq}/image` (Jira DT-42, DT-36 요청)
+  - 본문은 PNG 그대로, 20MB 이하, PNG 시그니처 검사. 백엔드 PC 폴더(`PLAN_IMAGES_DIR`, 기본 `storage/plan-images`, git 제외)에 `plan-{planId}-p{palletSeq}.png`. SSE `plan.image`
+  - 언리얼 WebSocket `pallet.shot`은 `ack`만
+  - 아직 안 한 것: 사진은 서버 PC 폴더에만 있어서 서버 PC를 바꾸면 따라가지 않음. 적재안을 다시 계산하면 planId가 바뀌어 옛 사진은 쓰이지 않고 남음

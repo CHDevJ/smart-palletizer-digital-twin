@@ -35,3 +35,6 @@ out/
 
 ### VS Code ###
 .vscode/
+
+### plan images (DT-42) ###
+storage/

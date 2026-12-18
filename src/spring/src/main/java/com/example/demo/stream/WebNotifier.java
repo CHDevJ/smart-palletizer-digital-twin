@@ -130,6 +130,11 @@ public class WebNotifier {
                 done.getId(), removedPalletId, newPalletId));
     }
 
+    /** A pallet picture of a plan arrived from Unreal (DT-42). */
+    public void planImage(Long destinationId, Object image) {
+        publish("plan.image", destinationId, image);
+    }
+
     /** Pause/speed changed or reset; for every destination. */
     public void control(Object state) {
         publish("control", null, state);
