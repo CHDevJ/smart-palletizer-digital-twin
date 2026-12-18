@@ -41,8 +41,8 @@ class ConfirmCancelTest {
     void confirmThenCancel() throws Exception {
         when(algorithmClient.plan(any())).thenAnswer(inv -> PlanFlowTest.fakeResponse(inv.getArgument(0)));
         Destination t1 = destination("T1");
-        long job1 = plannedJob("T1");
-        long job2 = plannedJob("T2");
+        long job1 = plannedJob("T1", "7101");
+        long job2 = plannedJob("T2", "7102");
         long plan1 = firstPlanId(job1);
         long plan2 = firstPlanId(job2);
 
@@ -62,15 +62,18 @@ class ConfirmCancelTest {
         assertThat(mvc.post().uri("/api/v1/load-jobs/{id}/plans", job1).exchange())
                 .hasStatus(HttpStatus.CONFLICT);
 
-        // confirmed but not started: cancel puts the 3 boxes back into the buffer and removes the execution
+        // confirmed but not started: cancel frees the 3 boxes for the next simulation and removes the execution
         MvcTestResult cancelled = cancel(job1);
         assertThat(cancelled).hasStatusOk();
         assertThat(cancelled).bodyJson().extractingPath("$.status").isEqualTo("CANCELLED");
         assertThat(cancelled).bodyJson().extractingPath("$.boxCount").isEqualTo(0);
         assertThat(cancelled).bodyJson().extractingPath("$.executionId").isNull();
-        assertThat(boxRepository.countByDestinationIdAndStatus(t1.getId(), BoxStatus.BUFFERED)).isEqualTo(3);
+        assertThat(boxRepository.countByDestinationIdAndStatus(t1.getId(), BoxStatus.EXPECTED)).isEqualTo(3);
         assertThat(cancel(job1)).hasStatusOk();
         assertThat(confirm(job1, plan1)).hasStatus(HttpStatus.CONFLICT);
+        assertThat(mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"destinationId\":" + t1.getId() + "}").exchange())
+                .hasStatus(HttpStatus.CREATED).bodyJson().extractingPath("$.boxCount").isEqualTo(3);
 
         // execution started: cannot cancel
         assertThat(confirm(job2, plan2)).hasStatusOk();
@@ -97,17 +100,8 @@ class ConfirmCancelTest {
                         .getPalletType())));
     }
 
-    /** 3 virtual boxes fill a buffer of 3 -> auto load job -> PLANNED. */
-    private long plannedJob(String code) throws Exception {
-        destination(code);
-        MvcTestResult created = mvc.post().uri("/api/v1/dev/virtual-boxes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"destinationCode\":\"" + code + "\",\"count\":3,\"seed\":3}").exchange();
-        long jobId = ((Number) JsonPath.read(created.getResponse().getContentAsString(), "$.loadJobIds[0]")).longValue();
-        for (int i = 0; i < 50 && loadJobRepository.findById(jobId).orElseThrow().getStatus() != LoadJobStatus.PLANNED; i++) {
-            Thread.sleep(100);
-        }
-        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.PLANNED);
-        return jobId;
+    private long plannedJob(String code, String prefix) throws Exception {
+        return PlanFlowTest.plannedJob(mvc, loadJobRepository, destination(code).getId(), code, prefix, 3);
     }
 
     private long firstPlanId(long jobId) throws Exception {

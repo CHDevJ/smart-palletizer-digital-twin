@@ -1,6 +1,7 @@
 package com.example.demo.unreal;
 
 import com.example.demo.algorithm.AlgorithmClient;
+import com.example.demo.algorithm.AlgorithmDtos;
 import com.example.demo.domain.BoxStatus;
 import com.example.demo.domain.Destination;
 import com.example.demo.domain.LoadJobStatus;
@@ -26,6 +27,8 @@ import org.springframework.web.socket.WebSocketSession;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -37,7 +40,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** Drives /ws/unreal with a fake Unreal session: spawn, preview, assign, steps, completion, cancel. Destinations W1, W2. */
+/** Drives /ws/unreal with a fake Unreal session: preview, assign, step.assign per arriving box, pallet swap, cancel. Destinations W1~W4. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class UnrealWebSocketTest {
@@ -71,26 +74,22 @@ class UnrealWebSocketTest {
     }
 
     @Test
-    void fullExecution() throws Exception {
+    void boxesArePlacedOneByOneAsTheyArrive() throws Exception {
         Destination w1 = destination("W1");
-        long jobId = plannedJob("W1");
+        long jobId = plannedJob("W1", "7201", 3);
 
-        assertThat(sent.stream().filter(m -> type(m, "box.spawn")
-                && m.at("/data/destinationCode").asString().equals("W1"))).hasSize(3);
         JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
         assertThat(preview.at("/data/cells")).hasSize(3);
         assertThat(preview.at("/data/cells/0/cell").asString()).isEqualTo("CellA");
+        assertThat(preview.at("/data/cells/0/palletCount").asInt()).isEqualTo(1);
+        assertThat(preview.at("/data/cells/0/placements/0/palletSeq").asInt()).isEqualTo(1);
         assertThat(preview.at("/msgId").asString()).startsWith("be-");
 
         JsonNode helloAck = receive("hello", "{\"clientId\":\"unreal-sim-01\",\"robots\":[{\"robotId\":\"robot-w1\",\"destinationId\":"
                 + w1.getId() + "}]}");
         assertThat(helloAck.at("/data/ok").asBoolean()).isTrue();
 
-        long planId = preview.at("/data/cells/1/planId").asLong();
-        MvcTestResult confirmed = mvc.post().uri("/api/v1/load-jobs/{id}/confirm", jobId)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"planId\":" + planId + "}").exchange();
-        assertThat(confirmed).hasStatusOk();
-        long executionId = ((Number) JsonPath.read(confirmed.getResponse().getContentAsString(), "$.executionId")).longValue();
+        long executionId = confirm(jobId, preview.at("/data/cells/1/planId").asLong());
         assertThat(find(m -> type(m, "plan.preview.clear") && m.at("/data/loadJobId").asLong() == jobId)).isPresent();
         JsonNode assign = find(m -> type(m, "execution.assign") && m.at("/data/executionId").asLong() == executionId)
                 .orElseThrow();
@@ -98,6 +97,10 @@ class UnrealWebSocketTest {
         assertThat(assign.at("/data/strategy").asString()).isEqualTo("B");
         assertThat(assign.at("/data/placements")).hasSize(3);
         assertThat(assign.at("/data/pallet/lengthCm").isNumber()).isTrue();
+        assertThat(assign.at("/data/palletSeq").asInt()).isEqualTo(1);
+        assertThat(assign.at("/data/palletCount").asInt()).isEqualTo(1);
+        String palletId = assign.at("/data/palletId").asString();
+        assertThat(palletId).isEqualTo("PLT-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + "-W1-01");
 
         // reconnect: hello sends the unfinished assign again
         sent.clear();
@@ -108,38 +111,54 @@ class UnrealWebSocketTest {
                 + ",\"robotId\":\"robot-w1\",\"palletId\":\"PLT-1\"}"))).isTrue();
         assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.EXECUTING);
         assertThat(mvc.post().uri("/api/v1/load-jobs/{id}/cancel", jobId).exchange()).hasStatus(409);
+        assertThat(stepAssigns(executionId)).isEmpty(); // no box has arrived yet
 
-        JsonNode first = assign.at("/data/placements/0");
-        double x = first.at("/positionCm/x").asDouble() + 0.3;
-        double y = first.at("/positionCm/y").asDouble() + 0.4;
-        JsonNode stepAck = receive("step.result", step(executionId, 1, first.at("/boxId").asLong(), "PLACED",
-                "\"actualPositionCm\":{\"x\":" + x + ",\"y\":" + y + ",\"z\":" + first.at("/positionCm/z").asDouble() + "}"));
+        // boxes arrive in reverse order; the robot gets one box at a time
+        JsonNode p1 = assign.at("/data/placements/0"), p2 = assign.at("/data/placements/1"), p3 = assign.at("/data/placements/2");
+        measureOk(p3.at("/boxId").asLong());
+        assertThat(lastStepAssign(executionId).at("/data/seq").asInt()).isEqualTo(3);
+        measureOk(p2.at("/boxId").asLong());
+        measureOk(p1.at("/boxId").asLong());
+        assertThat(stepAssigns(executionId)).hasSize(1);
+
+        assertThat(errorCode(receive("step.result", step(executionId, 1, p1.at("/boxId").asLong(), "PLACED", null))))
+                .isEqualTo("STEP_NOT_ASSIGNED");
+        double x = p3.at("/positionCm/x").asDouble() + 0.3;
+        double y = p3.at("/positionCm/y").asDouble() + 0.4;
+        JsonNode stepAck = receive("step.result", step(executionId, 3, p3.at("/boxId").asLong(), "PLACED",
+                "\"actualPositionCm\":{\"x\":" + x + ",\"y\":" + y + ",\"z\":" + p3.at("/positionCm/z").asDouble() + "}"));
         assertThat(ok(stepAck)).isTrue();
         assertThat(stepAck.at("/data/progress/done").asInt()).isEqualTo(1);
         assertThat(stepAck.at("/data/progress/total").asInt()).isEqualTo(3);
+        assertThat(lastStepAssign(executionId).at("/data/seq").asInt()).isEqualTo(1); // lowest seq that can go
 
-        assertThat(errorCode(receive("step.result", step(executionId, 1, first.at("/boxId").asLong(), "PLACED", null))))
+        assertThat(errorCode(receive("step.result", step(executionId, 3, p3.at("/boxId").asLong(), "PLACED", null))))
                 .isEqualTo("STEP_ALREADY_REPORTED");
-        assertThat(errorCode(receive("step.result", step(executionId, 2, 999999, "PLACED", null))))
+        assertThat(errorCode(receive("step.result", step(executionId, 1, 999999, "PLACED", null))))
                 .isEqualTo("BOX_MISMATCH");
-        assertThat(ok(receive("step.result", step(executionId, 2, assign.at("/data/placements/1/boxId").asLong(),
+        assertThat(ok(receive("step.result", step(executionId, 1, p1.at("/boxId").asLong(),
                 "FAILED", "\"errorCode\":\"GRIP_FAILED\"")))).isTrue();
-        assertThat(ok(receive("step.result", step(executionId, 3, assign.at("/data/placements/2/boxId").asLong(),
-                "SKIPPED", null)))).isTrue();
+        assertThat(lastStepAssign(executionId).at("/data/seq").asInt()).isEqualTo(2);
+        assertThat(errorCode(receive("execution.completed", "{\"executionId\":" + executionId
+                + ",\"result\":\"COMPLETED\"}"))).isEqualTo("EXECUTION_NOT_FINISHED");
+        assertThat(ok(receive("step.result", step(executionId, 2, p2.at("/boxId").asLong(), "PLACED", null)))).isTrue();
 
-        JsonNode done = receive("execution.completed", "{\"executionId\":" + executionId
-                + ",\"result\":\"COMPLETED\",\"finalStackHeightCm\":30.0}");
-        assertThat(ok(done)).isTrue();
-        assertThat(done.at("/data/progress/failed").asInt()).isEqualTo(2);
+        // every box is accounted for: the server finishes the pallet and asks for a swap
+        JsonNode swap = find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)
+                .orElseThrow();
+        assertThat(swap.at("/data/palletId").asString()).isEqualTo(palletId);
+        assertThat(swap.at("/data/nextPalletId").isNull()).isTrue();
         assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
-        assertThat(boxRepository.countByDestinationIdAndStatus(w1.getId(), BoxStatus.PLACED)).isEqualTo(1);
-        assertThat(boxRepository.countByDestinationIdAndStatus(w1.getId(), BoxStatus.FAILED)).isEqualTo(2);
+        assertThat(ok(receive("execution.completed", "{\"executionId\":" + executionId + ",\"result\":\"COMPLETED\"}"))).isTrue();
+        assertThat(boxRepository.countByDestinationIdAndStatus(w1.getId(), BoxStatus.PLACED)).isEqualTo(2);
+        assertThat(boxRepository.countByDestinationIdAndStatus(w1.getId(), BoxStatus.FAILED)).isEqualTo(1);
 
         MvcTestResult detail = mvc.get().uri("/api/v1/executions/{id}", executionId).exchange();
         assertThat(detail).hasStatusOk();
         assertThat(detail).bodyJson().extractingPath("$.status").isEqualTo("COMPLETED");
-        assertThat(detail).bodyJson().extractingPath("$.steps[0].positionErrorCm").isEqualTo(0.5);
-        assertThat(detail).bodyJson().extractingPath("$.steps[1].errorCode").isEqualTo("GRIP_FAILED");
+        assertThat(detail).bodyJson().extractingPath("$.palletId").isEqualTo(palletId); // not Unreal's "PLT-1"
+        assertThat(detail).bodyJson().extractingPath("$.steps[?(@.seq == 3)].positionErrorCm").asArray().containsExactly(0.5);
+        assertThat(detail).bodyJson().extractingPath("$.steps[?(@.seq == 1)].errorCode").asArray().containsExactly("GRIP_FAILED");
 
         assertThat(errorCode(receive("execution.started", "{\"executionId\":999999}"))).isEqualTo("EXECUTION_NOT_FOUND");
         assertThat(errorCode(receive("pallet.explode", "{}"))).isEqualTo("UNKNOWN_TYPE");
@@ -148,14 +167,125 @@ class UnrealWebSocketTest {
         assertThat(sent.get(sent.size() - 1).at("/data/error/code").asString()).isEqualTo("BAD_MESSAGE");
     }
 
+    /** Plan: box 1 on the floor, box 2 on top of box 1, box 3 on the floor right next to box 1 (same height). */
+    @Test
+    void boxOnTopWaitsForItsSupportAndIsReplannedWhenTheSupportIsRejected() throws Exception {
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            if (!r.fixed().isEmpty()) { // re-plan: box 2 moves onto box 3, still hanging 1/3 over the hole of box 1
+                return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
+                        List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 20, 0, 10, 30, 20, 10, 0)),
+                        List.of(), new AlgorithmDtos.Metrics(0.3, 10.0, 1.0, 0.1, 80), false)));
+            }
+            long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId(), b3 = r.boxes().get(2).boxId();
+            List<AlgorithmDtos.Plan> plans = r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode, List.of(
+                    new AlgorithmDtos.Placement(1, b1, 0, 0, 0, 30, 20, 10, 0),
+                    new AlgorithmDtos.Placement(2, b2, 0, 0, 10, 30, 20, 10, 0),
+                    new AlgorithmDtos.Placement(3, b3, 30, 0, 0, 30, 20, 10, 0)),
+                    List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList();
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), plans);
+        }).when(algorithmClient).plan(any());
+        Destination w3 = destination("W3");
+        long jobId = plannedJob("W3", "7203", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode placements = preview.at("/data/cells/0/placements");
+        long b1 = placements.get(0).at("/boxId").asLong(), b2 = placements.get(1).at("/boxId").asLong(),
+                b3 = placements.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue(); // re-sent
+
+        measureOk(b2);
+        assertThat(stepAssigns(executionId)).isEmpty(); // box 1 under it is not placed yet
+        measureOk(b3);
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
+        assertThat(ok(receive("step.result", step(executionId, 3, b3, "PLACED", null)))).isTrue();
+        assertThat(stepAssigns(executionId)).hasSize(1);
+
+        // box 1 is rejected: box 2 lost its support, is re-planned onto box 3 and sent with its new spot.
+        // The rejected box under part of its new spot must not count as a support it waits for.
+        assertThat(measure(b1, "REJECT", "\"SIZE_MISMATCH\"")).hasStatus(201);
+        assertThat(boxRepository.findById(b1).orElseThrow().getStatus()).isEqualTo(BoxStatus.REJECTED);
+        JsonNode moved = lastStepAssign(executionId);
+        assertThat(moved.at("/data/boxId").asLong()).isEqualTo(b2);
+        assertThat(moved.at("/data/positionCm/x").asDouble()).isEqualTo(35.0);
+        assertThat(moved.at("/data/positionCm/z").asDouble()).isEqualTo(10.0);
+        assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
+
+        assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isPresent();
+        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
+        MvcTestResult detail = mvc.get().uri("/api/v1/executions/{id}", executionId).exchange();
+        assertThat(detail).bodyJson().extractingPath("$.steps[?(@.seq == 1)].errorCode").asArray().containsExactly("BOX_REJECTED");
+        assertThat(detail).bodyJson().extractingPath("$.placements[?(@.seq == 2)].positionCm.x").asArray().containsExactly(35.0);
+        assertThat(boxRepository.countByDestinationIdAndStatus(w3.getId(), BoxStatus.PLACED)).isEqualTo(2);
+    }
+
+    @Test
+    void nextPalletIsAssignedAfterTheSwap() throws Exception {
+        long jobId = plannedJob("W4", "7204", 12); // the fake algorithm takes 10 per pallet
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        assertThat(preview.at("/data/cells/0/palletCount").asInt()).isEqualTo(2);
+        for (JsonNode p : preview.at("/data/cells/0/placements")) {
+            measureOk(p.at("/boxId").asLong()); // everything has arrived before loading starts
+        }
+        long first = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + first + "}"))).isTrue();
+        placeEverything(first, 10);
+
+        JsonNode swap = find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == first).orElseThrow();
+        String today = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
+        assertThat(swap.at("/data/palletId").asString()).isEqualTo("PLT-" + today + "-W4-01");
+        assertThat(swap.at("/data/nextPalletId").asString()).isEqualTo("PLT-" + today + "-W4-02");
+        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.EXECUTING);
+
+        assertThat(ok(receive("pallet.swapped", "{\"executionId\":" + first + ",\"removedPalletId\":\"PLT-" + today
+                + "-W4-01\",\"newPalletId\":\"PLT-" + today + "-W4-02\"}"))).isTrue();
+        JsonNode next = find(m -> type(m, "execution.assign") && m.at("/data/palletSeq").asInt() == 2
+                && m.at("/data/loadJobId").asLong() == jobId).orElseThrow();
+        assertThat(next.at("/data/placements")).hasSize(2);
+        long second = next.at("/data/executionId").asLong();
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + second + "}"))).isTrue();
+        placeEverything(second, 2);
+        assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == second)
+                .orElseThrow().at("/data/nextPalletId").isNull()).isTrue();
+        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
+    }
+
+    @Test
+    void operatorExcludesThePlannedBoxOfAQrUnreadableReject() throws Exception {
+        long jobId = plannedJob("W5", "7205", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode placements = preview.at("/data/cells/0/placements");
+        long b1 = placements.get(0).at("/boxId").asLong(), b2 = placements.get(1).at("/boxId").asLong(),
+                b3 = placements.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+        measureOk(b1);
+        measureOk(b2);
+        placeEverything(executionId, 2);
+
+        // box 3's QR could not be read: vision stored a reject without a tracking number, so the pallet waits for box 3
+        assertThat(mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECT\",\"measuredCm\":{\"w\":30,\"d\":20,\"h\":10},\"measuredAt\":\"2026-12-18T10:00:00+09:00\"}")
+                .exchange()).hasStatus(201);
+        assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isEmpty();
+
+        assertThat(mvc.post().uri("/api/v1/boxes/{id}/exclude", b1).exchange()).hasStatus(409)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("BOX_NOT_EXPECTED");
+        MvcTestResult excluded = mvc.post().uri("/api/v1/boxes/{id}/exclude", b3).exchange();
+        assertThat(excluded).hasStatusOk();
+        assertThat(excluded).bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
+        assertThat(excluded).bodyJson().extractingPath("$.reason").isEqualTo("QR_UNREADABLE");
+        assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isPresent();
+        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
+        assertThat(mvc.post().uri("/api/v1/boxes/{id}/exclude", b3).exchange()).hasStatus(409);
+    }
+
     @Test
     void cancelSendsExecutionCancel() throws Exception {
-        long jobId = plannedJob("W2");
+        long jobId = plannedJob("W2", "7202", 3);
         JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
-        MvcTestResult confirmed = mvc.post().uri("/api/v1/load-jobs/{id}/confirm", jobId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"planId\":" + preview.at("/data/cells/0/planId").asLong() + "}").exchange();
-        long executionId = ((Number) JsonPath.read(confirmed.getResponse().getContentAsString(), "$.executionId")).longValue();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
 
         assertThat(mvc.post().uri("/api/v1/load-jobs/{id}/cancel", jobId).exchange()).hasStatusOk();
         JsonNode cancel = find(m -> type(m, "execution.cancel") && m.at("/data/executionId").asLong() == executionId)
@@ -163,28 +293,6 @@ class UnrealWebSocketTest {
         assertThat(cancel.at("/data/reasonCode").asString()).isEqualTo("CANCELLED_BY_WEB");
         assertThat(errorCode(receive("execution.started", "{\"executionId\":" + executionId + "}")))
                 .isEqualTo("EXECUTION_NOT_FOUND");
-    }
-
-    @Test
-    void failedMidwayMarksUnreportedBoxesFailed() throws Exception {
-        Destination w3 = destination("W3");
-        long jobId = plannedJob("W3");
-        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
-        MvcTestResult confirmed = mvc.post().uri("/api/v1/load-jobs/{id}/confirm", jobId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"planId\":" + preview.at("/data/cells/2/planId").asLong() + "}").exchange();
-        long executionId = ((Number) JsonPath.read(confirmed.getResponse().getContentAsString(), "$.executionId")).longValue();
-        JsonNode first = preview.at("/data/cells/2/placements/0");
-
-        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
-        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue(); // re-sent
-        assertThat(ok(receive("step.result", step(executionId, 1, first.at("/boxId").asLong(), "PLACED", null)))).isTrue();
-        assertThat(ok(receive("execution.completed", "{\"executionId\":" + executionId + ",\"result\":\"FAILED\"}"))).isTrue();
-
-        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.FAILED);
-        assertThat(boxRepository.countByDestinationIdAndStatus(w3.getId(), BoxStatus.PLACED)).isEqualTo(1);
-        assertThat(boxRepository.countByDestinationIdAndStatus(w3.getId(), BoxStatus.FAILED)).isEqualTo(2);
-        assertThat(boxRepository.countByDestinationIdAndStatus(w3.getId(), BoxStatus.ASSIGNED)).isZero();
     }
 
     @Test
@@ -242,15 +350,51 @@ class UnrealWebSocketTest {
                         .getPalletType())));
     }
 
-    private long plannedJob(String code) throws Exception {
-        destination(code);
-        MvcTestResult created = mvc.post().uri("/api/v1/dev/virtual-boxes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"destinationCode\":\"" + code + "\",\"count\":3,\"seed\":3}").exchange();
-        long jobId = ((Number) JsonPath.read(created.getResponse().getContentAsString(), "$.loadJobIds[0]")).longValue();
-        for (int i = 0; i < 50 && loadJobRepository.findById(jobId).orElseThrow().getStatus() != LoadJobStatus.PLANNED; i++) {
-            Thread.sleep(100);
+    private long plannedJob(String code, String prefix, int count) throws Exception {
+        return PlanFlowTest.plannedJob(mvc, loadJobRepository, destination(code).getId(), code, prefix, count);
+    }
+
+    private long confirm(long jobId, long planId) throws Exception {
+        MvcTestResult confirmed = mvc.post().uri("/api/v1/load-jobs/{id}/confirm", jobId)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"planId\":" + planId + "}").exchange();
+        assertThat(confirmed).hasStatusOk();
+        return ((Number) JsonPath.read(confirmed.getResponse().getContentAsString(), "$.executionId")).longValue();
+    }
+
+    /** Vision sends a measurement for a registered box, with its QR info. */
+    private MvcTestResult measure(long boxId, String status, String reason) throws Exception {
+        String view = mvc.get().uri("/api/v1/boxes/{id}", boxId).exchange().getResponse().getContentAsString();
+        String trackingNo = JsonPath.read(view, "$.trackingNo");
+        String code = JsonPath.read(view, "$.destinationCode");
+        return mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON).content("""
+                {"trackingNo":"%s","destinationCode":"%s","nominalCm":{"w":30,"d":20,"h":10},
+                 "measuredCm":{"w":30.2,"d":20,"h":10},"status":"%s","reason":%s,"measuredAt":"2026-12-18T10:00:00+09:00"}"""
+                .formatted(trackingNo, code, status, reason)).exchange();
+    }
+
+    private void measureOk(long boxId) throws Exception {
+        assertThat(measure(boxId, "OK", "null")).hasStatus(201);
+    }
+
+    /** Reports PLACED for each step.assign until the pallet has {@code count} placed boxes. */
+    private void placeEverything(long executionId, int count) throws Exception {
+        for (int i = 1; i <= count; i++) {
+            List<JsonNode> assigns = stepAssigns(executionId);
+            assertThat(assigns).hasSize(i);
+            JsonNode a = assigns.get(i - 1);
+            assertThat(ok(receive("step.result", step(executionId, a.at("/data/seq").asInt(),
+                    a.at("/data/boxId").asLong(), "PLACED", null)))).isTrue();
         }
-        assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.PLANNED);
-        return jobId;
+    }
+
+    private List<JsonNode> stepAssigns(long executionId) {
+        return sent.stream().filter(m -> type(m, "step.assign") && m.at("/data/executionId").asLong() == executionId)
+                .toList();
+    }
+
+    private JsonNode lastStepAssign(long executionId) {
+        List<JsonNode> assigns = stepAssigns(executionId);
+        assertThat(assigns).isNotEmpty();
+        return assigns.get(assigns.size() - 1);
     }
 }

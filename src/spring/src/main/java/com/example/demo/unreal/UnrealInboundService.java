@@ -10,12 +10,13 @@ import com.example.demo.domain.Placement;
 import com.example.demo.domain.StepResult;
 import com.example.demo.domain.Vec3Cm;
 import com.example.demo.execution.ExecutionDtos.Progress;
+import com.example.demo.execution.LoadingDispatcher;
 import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
-import com.example.demo.unreal.UnrealDtos.ExecutionAssign;
 import com.example.demo.unreal.UnrealDtos.ExecutionCompleted;
 import com.example.demo.unreal.UnrealDtos.ExecutionStarted;
 import com.example.demo.unreal.UnrealDtos.Hello;
+import com.example.demo.unreal.UnrealDtos.PalletSwapped;
 import com.example.demo.unreal.UnrealDtos.StepReport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Handles Unreal -> backend messages. Errors are {@link UnrealException} and go back in the ack. */
@@ -35,16 +37,21 @@ public class UnrealInboundService {
     private final LoadJobRepository loadJobRepository;
     private final UnrealGateway gateway;
     private final UnrealNotifier notifier;
+    private final LoadingDispatcher dispatcher;
 
-    /** @return execution.assign for every unfinished execution, to send again after the ack */
+    /** @return to send again after the ack: execution.assign of each pallet being loaded, and its pending step.assign */
     @Transactional(readOnly = true)
-    public List<ExecutionAssign> hello(Hello hello) {
+    public List<UnrealNotifier.Outbound> hello(Hello hello) {
         if (hello.robots() != null) {
             hello.robots().forEach(r -> gateway.registerRobot(r.destinationId(), r.robotId()));
         }
-        return executionRepository
-                .findByStatusInOrderByIdAsc(List.of(ExecutionStatus.READY, ExecutionStatus.RUNNING))
-                .stream().map(notifier::assign).toList();
+        List<UnrealNotifier.Outbound> resend = new ArrayList<>();
+        for (Execution e : dispatcher.currentExecutions()) {
+            resend.add(new UnrealNotifier.Outbound("execution.assign", notifier.assign(e)));
+            e.placements().stream().filter(p -> Integer.valueOf(p.getSeq()).equals(e.getDispatchedSeq())).findFirst()
+                    .ifPresent(p -> resend.add(new UnrealNotifier.Outbound("step.assign", notifier.stepAssignOf(e, p))));
+        }
+        return resend;
     }
 
     @Transactional
@@ -56,8 +63,9 @@ public class UnrealInboundService {
         if (e.getStatus() != ExecutionStatus.READY) {
             throw new UnrealException("EXECUTION_NOT_READY", "execution is " + e.getStatus());
         }
-        e.start(m.robotId(), m.palletId());
+        e.start(m.robotId());
         e.getLoadJob().changeStatus(LoadJobStatus.EXECUTING);
+        dispatcher.advance(e);
     }
 
     @Transactional
@@ -72,7 +80,10 @@ public class UnrealInboundService {
         if (e.getSteps().stream().anyMatch(s -> s.getSeq() == m.seq())) {
             throw new UnrealException("STEP_ALREADY_REPORTED", "seq " + m.seq() + " already reported");
         }
-        Placement planned = e.getPlan().getPlacements().stream()
+        if (!m.seq().equals(e.getDispatchedSeq())) {
+            throw new UnrealException("STEP_NOT_ASSIGNED", "seq " + m.seq() + " was not sent with step.assign");
+        }
+        Placement planned = e.placements().stream()
                 .filter(p -> p.getSeq() == m.seq()).findFirst()
                 .orElseThrow(() -> new UnrealException("STEP_NOT_IN_PLAN", "no seq " + m.seq() + " in the plan"));
         Box box = planned.getBox();
@@ -92,29 +103,28 @@ public class UnrealInboundService {
         } else {
             box.markFailed();
         }
+        e.dispatched(null);
+        dispatcher.advance(e);
+        return Progress.of(e);
+    }
+
+    /** The server finishes a pallet itself once every box is placed or skipped; this only confirms it. */
+    @Transactional
+    public Progress completed(ExecutionCompleted m) {
+        Execution e = lockedExecution(m.executionId());
+        if (e.getStatus() != ExecutionStatus.COMPLETED && e.getStatus() != ExecutionStatus.FAILED) {
+            throw new UnrealException("EXECUTION_NOT_FINISHED", "boxes are still to be placed on this pallet");
+        }
         return Progress.of(e);
     }
 
     @Transactional
-    public Progress completed(ExecutionCompleted m) {
+    public void palletSwapped(PalletSwapped m) {
         Execution e = lockedExecution(m.executionId());
-        ExecutionStatus result = m.result();
-        if (result != ExecutionStatus.COMPLETED && result != ExecutionStatus.FAILED) {
-            throw new UnrealException("BAD_MESSAGE", "result must be COMPLETED or FAILED");
+        if (e.getStatus() != ExecutionStatus.COMPLETED) {
+            throw new UnrealException("EXECUTION_NOT_FINISHED", "execution is " + e.getStatus());
         }
-        if (e.getStatus() == result) {
-            return Progress.of(e); // re-sent after a lost ack
-        }
-        if (e.getStatus() != ExecutionStatus.RUNNING) {
-            throw new UnrealException("EXECUTION_NOT_RUNNING", "execution is " + e.getStatus());
-        }
-        e.finish(result);
-        // boxes Unreal never reported are not on the pallet; don't leave them ASSIGNED to a finished job
-        e.getPlan().getPlacements().stream()
-                .filter(p -> e.getSteps().stream().noneMatch(s -> s.getSeq() == p.getSeq()))
-                .forEach(p -> p.getBox().markFailed());
-        e.getLoadJob().changeStatus(result == ExecutionStatus.COMPLETED ? LoadJobStatus.COMPLETED : LoadJobStatus.FAILED);
-        return Progress.of(e);
+        dispatcher.palletSwapped(e);
     }
 
     /** Locks the load job row first, like confirm/cancel, so a web cancel and execution.started cannot interleave. */

@@ -13,6 +13,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -133,16 +135,27 @@ class BoxShipmentApiTest {
         assertThat(post("/api/v1/boxes/measurements", "{\"status\":\"REJECT\",\"measuredAt\":\"2026-12-17T10:00:00+09:00\"}"))
                 .hasStatus(HttpStatus.CREATED); // a second unreadable box is a separate record
 
-        // 9 more OK boxes (no QR info registered) fill the buffer of 10 and create a load job
-        MvcTestResult last = null;
-        for (int i = 10; i < 19; i++) {
-            last = post("/api/v1/boxes/measurements",
-                    measurement("\"9999000000" + i + "\"", "OK", "{\"w\":30,\"d\":20,\"h\":10}", "null"));
-            assertThat(last).hasStatus(HttpStatus.CREATED);
-        }
-        assertThat(last).bodyJson().extractingPath("$.loadJobId").isNotNull();
-        assertThat(last).bodyJson().extractingPath("$.status").isEqualTo("ASSIGNED");
-        assertThat(last).bodyJson().extractingPath("$.buffer.count").isEqualTo(0);
+        // QR info registers an EXPECTED box and its measurement fills that same box (DT-34).
+        // Real demo boxes (tracking number 9000…) are stored at 2x scale.
+        assertThat(post("/api/v1/shipments", """
+                {"items":[{"trackingNo":"900000000009","destinationCode":"C","nominalCm":{"w":12,"d":8.8,"h":6.2}}]}"""))
+                .hasStatus(HttpStatus.CREATED);
+        MvcTestResult expected = mvc.get().uri("/api/v1/boxes?status=EXPECTED").exchange();
+        List<Integer> expectedIds = JsonPath.read(expected.getResponse().getContentAsString(),
+                "$.items[?(@.trackingNo == '900000000009')].boxId");
+        assertThat(expectedIds).hasSize(1);
+        assertThat(expected).bodyJson().extractingPath("$.items[?(@.trackingNo == '900000000009')].nominalCm.w")
+                .asArray().containsExactly(24.0);
+        MvcTestResult real = post("/api/v1/boxes/measurements", """
+                {"trackingNo":"900000000009","destinationCode":"C","nominalCm":{"w":12,"d":8.8,"h":6.2},
+                 "measuredCm":{"w":12.1,"d":8.8,"h":6.2},"status":"OK","measuredAt":"2026-12-18T10:00:00+09:00"}""");
+        assertThat(real).hasStatus(HttpStatus.CREATED);
+        assertThat(real).bodyJson().extractingPath("$.boxId").isEqualTo(expectedIds.get(0));
+        assertThat(real).bodyJson().extractingPath("$.status").isEqualTo("BUFFERED");
+        assertThat(real).bodyJson().extractingPath("$.loadJobId").isNull(); // no simulation took it
+        MvcTestResult realView = mvc.get().uri("/api/v1/boxes/{id}", expectedIds.get(0)).exchange();
+        assertThat(realView).bodyJson().extractingPath("$.nominalCm.w").isEqualTo(24.0);
+        assertThat(realView).bodyJson().extractingPath("$.measuredCm.w").isEqualTo(24.2);
     }
 
     private MvcTestResult post(String uri, String body) {

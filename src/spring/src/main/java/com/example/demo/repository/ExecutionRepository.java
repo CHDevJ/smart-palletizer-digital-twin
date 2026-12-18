@@ -14,7 +14,7 @@ import java.util.Optional;
 
 public interface ExecutionRepository extends JpaRepository<Execution, Long> {
 
-    Optional<Execution> findByLoadJobId(Long loadJobId);
+    List<Execution> findByLoadJobIdOrderByPalletSeqAsc(Long loadJobId);
 
     List<Execution> findByStatusInOrderByIdAsc(Collection<ExecutionStatus> statuses);
 

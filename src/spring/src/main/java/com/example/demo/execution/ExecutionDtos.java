@@ -21,7 +21,7 @@ public final class ExecutionDtos {
 
         public static Progress of(Execution e) {
             long done = e.getSteps().stream().filter(s -> s.getResult() == StepResult.PLACED).count();
-            return new Progress(done, e.getSteps().size() - done, e.getPlan().getPlacements().size());
+            return new Progress(done, e.getSteps().size() - done, e.placements().size());
         }
     }
 
@@ -80,7 +80,7 @@ public final class ExecutionDtos {
             ExecutionSummary s = ExecutionSummary.of(e);
             return new ExecutionDetail(s.executionId(), s.loadJobId(), s.planId(), s.destinationId(), s.status(),
                     s.robotId(), s.palletId(), s.progress(), s.startedAt(), s.completedAt(),
-                    e.getPlan().getPlacements().stream().map(PlacementDto::of).toList(),
+                    e.placements().stream().map(PlacementDto::of).toList(),
                     e.getSteps().stream().map(StepDto::of).toList());
         }
     }

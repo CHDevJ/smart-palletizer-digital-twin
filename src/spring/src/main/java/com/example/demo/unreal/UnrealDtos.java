@@ -33,7 +33,8 @@ public final class UnrealDtos {
     public record PlanPreview(Long loadJobId, Long destinationId, List<PreviewCell> cells) {
     }
 
-    public record PreviewCell(String cell, Long planId, Strategy strategy, List<PlacementDto> placements) {
+    public record PreviewCell(String cell, Long planId, Strategy strategy, int palletCount,
+                              List<PlacementDto> placements) {
     }
 
     /** plan.preview.clear */
@@ -44,8 +45,20 @@ public final class UnrealDtos {
     }
 
     public record ExecutionAssign(Long executionId, Long loadJobId, Long planId, Strategy strategy,
-                                  Long destinationId, String robotId, PalletSize pallet,
-                                  List<PlacementDto> placements) {
+                                  Long destinationId, String robotId, String palletId, int palletSeq,
+                                  int palletCount, PalletSize pallet, List<PlacementDto> placements) {
+    }
+
+    /**
+     * Place this box now; the server picked it because the boxes under it are placed.
+     * Carries the spot too, because a re-plan can move it from what execution.assign said.
+     */
+    public record StepAssign(Long executionId, int seq, Long boxId, Vec3CmDto sizeCm, Vec3CmDto positionCm,
+                             int yawDeg) {
+    }
+
+    /** @param nextPalletId null after the last pallet of the plan */
+    public record PalletSwapRequest(Long destinationId, Long executionId, String palletId, String nextPalletId) {
     }
 
     public record ExecutionCancel(Long executionId, String reasonCode) {
@@ -66,6 +79,10 @@ public final class UnrealDtos {
     }
 
     public record Robot(String robotId, Long destinationId) {
+    }
+
+    public record PalletSwapped(Long destinationId, Long executionId, String removedPalletId, String newPalletId,
+                                String forkliftId) {
     }
 
     public record ExecutionStarted(Long executionId, String robotId, String palletId) {

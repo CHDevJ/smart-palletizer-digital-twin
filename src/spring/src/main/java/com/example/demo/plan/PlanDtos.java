@@ -35,19 +35,20 @@ public final class PlanDtos {
             BigDecimal stackHeightCm,
             Integer layerCount,
             Vec3CmDto centerOfGravityCm,
-            boolean palletFull) {
+            int palletCount) {
 
         static PlanSummary of(Plan plan) {
             return new PlanSummary(plan.getId(), plan.getStrategy(), plan.getPlacedCount(),
                     List.copyOf(plan.getUnplacedBoxIds()), plan.getFillRatePct(), plan.getStabilityScore(),
                     plan.getEstimatedDurationSec(), plan.getStackHeightCm(), plan.getLayerCount(),
-                    Vec3CmDto.of(plan.getCenterOfGravity()), plan.isPalletFull());
+                    Vec3CmDto.of(plan.getCenterOfGravity()), plan.getPalletCount());
         }
     }
 
     /** Same shape as the Unreal WebSocket placements. */
     public record PlacementDto(
             int seq,
+            int palletSeq,
             Long boxId,
             String meshCode,
             Vec3CmDto sizeCm,
@@ -56,7 +57,7 @@ public final class PlanDtos {
             Integer layer) {
 
         public static PlacementDto of(Placement p) {
-            return new PlacementDto(p.getSeq(), p.getBox().getId(), p.getBox().getMeshCode(),
+            return new PlacementDto(p.getSeq(), p.getPalletSeq(), p.getBox().getId(), p.getBox().getMeshCode(),
                     Vec3CmDto.of(p.getSize()), Vec3CmDto.of(p.getPosition()), p.getYawDeg(), p.getLayer());
         }
     }

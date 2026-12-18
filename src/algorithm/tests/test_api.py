@@ -159,3 +159,17 @@ def test_model_not_ready_503():
         assert client.get("/health").json()["model_loaded"] is False
     finally:
         app.state.pct_status = "unavailable"
+
+
+def test_replan_keeps_clear_of_fixed_boxes():
+    # DT-34: a rejected box left a hole; re-plan the rest around boxes that keep their spots.
+    fixed = [{"box_id": 100, "x": 0, "y": 0, "z": 0, "w": 60, "l": 110, "h": 50}]
+    boxes = _boxes(3, w=40.0, l=30.0, h=25.0)
+    r = client.post("/plan", json={"load_job_id": 1, "pallet": PALLET, "boxes": boxes, "fixed": fixed,
+                                   "modes": ["volume"]})
+    assert r.status_code == 200
+    plan = r.json()["plans"][0]
+    _assert_valid(plan, PALLET, boxes)
+    assert [p["box_id"] for p in plan["placements"]] and 100 not in [p["box_id"] for p in plan["placements"]]
+    for p in plan["placements"]:
+        assert not _overlaps(p, fixed[0])

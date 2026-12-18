@@ -12,11 +12,24 @@ public final class AlgorithmDtos {
     private AlgorithmDtos() {
     }
 
+    /** @param fixed boxes that keep their spot on the pallet; the algorithm plans around them (re-plan, DT-34) */
     public record PlanRequest(
             @JsonProperty("load_job_id") long loadJobId,
             Pallet pallet,
             List<BoxIn> boxes,
-            List<String> modes) {
+            List<String> modes,
+            List<FixedBox> fixed) {
+
+        public PlanRequest(long loadJobId, Pallet pallet, List<BoxIn> boxes, List<String> modes) {
+            this(loadJobId, pallet, boxes, modes, List.of());
+        }
+    }
+
+    /** Left-front-bottom corner and size after rotation, cm. */
+    public record FixedBox(
+            @JsonProperty("box_id") long boxId,
+            BigDecimal x, BigDecimal y, BigDecimal z,
+            BigDecimal w, BigDecimal l, BigDecimal h) {
     }
 
     public record Pallet(

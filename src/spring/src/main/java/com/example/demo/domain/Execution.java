@@ -12,18 +12,19 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
-import jakarta.persistence.OneToOne;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Execution of a confirmed plan by the robot in Unreal. One per load job. */
+/** One pallet of a confirmed plan, loaded by the robot in Unreal. A plan with N pallets has N executions. */
 @Entity
 @Table(name = "execution")
 @Getter
@@ -34,8 +35,8 @@ public class Execution {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @OneToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "load_job_id", nullable = false, unique = true)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "load_job_id", nullable = false)
     private LoadJob loadJob;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -49,8 +50,17 @@ public class Execution {
     @Column(name = "robot_id", length = 30)
     private String robotId;
 
+    /** 1-based pallet of the plan. */
+    @Column(name = "pallet_seq", nullable = false)
+    private int palletSeq;
+
+    /** Made by the server: PLT-yyyyMMdd-{destination}-{palletSeq 2 digits}. Unreal only echoes it back. */
     @Column(name = "pallet_id", length = 30)
     private String palletId;
+
+    /** Placement seq sent with step.assign and not reported yet; null when the robot is free. */
+    @Column(name = "dispatched_seq")
+    private Integer dispatchedSeq;
 
     @Column(name = "started_at")
     private OffsetDateTime startedAt;
@@ -62,15 +72,25 @@ public class Execution {
     @OrderBy("seq ASC")
     private List<ExecutionStep> steps = new ArrayList<>();
 
-    public Execution(LoadJob loadJob, Plan plan) {
+    public Execution(LoadJob loadJob, Plan plan, int palletSeq, LocalDate day) {
         this.loadJob = loadJob;
         this.plan = plan;
+        this.palletSeq = palletSeq;
+        this.palletId = "PLT-%s-%s-%02d".formatted(day.format(DateTimeFormatter.BASIC_ISO_DATE),
+                loadJob.getDestination().getCode(), palletSeq);
         this.status = ExecutionStatus.READY;
     }
 
-    public void start(String robotId, String palletId) {
+    public List<Placement> placements() {
+        return plan.placementsOn(palletSeq);
+    }
+
+    public void dispatched(Integer seq) {
+        this.dispatchedSeq = seq;
+    }
+
+    public void start(String robotId) {
         this.robotId = robotId;
-        this.palletId = palletId;
         this.status = ExecutionStatus.RUNNING;
         this.startedAt = OffsetDateTime.now();
     }

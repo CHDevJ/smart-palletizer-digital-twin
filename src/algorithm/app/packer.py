@@ -16,7 +16,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .schemas import BoxIn, Handling, Metrics, Pallet, Placement, Plan, PlanMode
+from .schemas import BoxIn, FixedBox, Handling, Metrics, Pallet, Placement, Plan, PlanMode
 
 EPS = 1e-6
 
@@ -272,19 +272,24 @@ def _best_position(box: BoxIn, placed: Sequence[Placed], pallet: Pallet, cfg: He
 
 
 def heuristic_layout(boxes: Sequence[BoxIn], pallet: Pallet, mode: PlanMode,
-                     gap: Optional[float] = None) -> Layout:
+                     gap: Optional[float] = None, fixed: Sequence[FixedBox] = ()) -> Layout:
+    """`fixed` boxes are obstacles that stay where they are; only `boxes` end up in the layout."""
     cfg = HEURISTICS[mode]
     gap = box_gap() if gap is None else gap
     # Growing the pallet by the gap lets the last box in a row sit flush
     # against the far pallet edge while keeping `gap` between boxes.
     grown = Pallet(length=pallet.length + gap, width=pallet.width + gap, max_height=max_height(pallet))
     limits = [cfg.min_support] + [s for s in SUPPORT_FALLBACK if s < cfg.min_support]
+    obstacles: List[Placed] = [
+        Placed(BoxIn(box_id=f.box_id, w=f.w, l=f.l, h=f.h), f.x, f.y, f.z, f.w + gap, f.l + gap, f.h, 0, f.w, f.l, f.h)
+        for f in fixed
+    ]
     placed: List[Placed] = []
     unplaced: List[int] = []
     for box in sorted(boxes, key=cfg.order_key):
         spot = None
         for limit in limits:
-            spot = _best_position(box, placed, grown, cfg, limit, gap)
+            spot = _best_position(box, obstacles + placed, grown, cfg, limit, gap)
             if spot:
                 break
         if spot is None:

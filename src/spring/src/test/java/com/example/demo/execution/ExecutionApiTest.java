@@ -82,21 +82,21 @@ class ExecutionApiTest {
         LoadJob job = loadJobRepository.save(new LoadJob(destination, LoadJobCreatedBy.MANUAL));
         Plan plan = Plan.builder().loadJob(job).strategy(Strategy.A).placedCount(n).unplacedBoxIds(List.of())
                 .fillRatePct(bd("50.00")).stabilityScore(80).stackHeightCm(bd("10.0"))
-                .centerOfGravity(vec("5.0", "5.0", "5.0")).palletFull(false).build();
+                .centerOfGravity(vec("5.0", "5.0", "5.0")).palletCount(1).build();
         Box[] boxes = new Box[n];
         for (int i = 0; i < n; i++) {
             boxes[i] = boxRepository.save(new Box(null, destination, MeasurementStatus.OK, null,
                     new SizeCm(bd("10.0"), bd("10.0"), bd("10.0")), new SizeCm(bd("10.0"), bd("10.0"), bd("10.0")),
                     OffsetDateTime.now()));
             boxes[i].assignTo(job);
-            plan.addPlacement(new Placement(i + 1, boxes[i], vec("10.0", "10.0", "10.0"),
+            plan.addPlacement(new Placement(i + 1, 1, boxes[i], vec("10.0", "10.0", "10.0"),
                     vec(String.valueOf(5 + 10 * i), "5.0", "0.0"), 0, 1));
         }
         planRepository.save(plan);
         job.confirm(plan);
-        Execution execution = new Execution(job, plan);
+        Execution execution = new Execution(job, plan, 1, java.time.LocalDate.now());
         if (started) {
-            execution.start("robot-01", "PLT-1");
+            execution.start("robot-01");
             execution.addStep(ExecutionStep.builder().seq(1).box(boxes[0]).result(StepResult.PLACED)
                     .actualPosition(vec("5.1", "5.0", "0.0")).actualYawDeg(0).positionErrorCm(bd("0.1")).build());
             execution.addStep(ExecutionStep.builder().seq(2).box(boxes[1]).result(StepResult.FAILED)

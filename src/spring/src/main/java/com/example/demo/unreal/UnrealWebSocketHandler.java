@@ -3,10 +3,10 @@ package com.example.demo.unreal;
 import com.example.demo.execution.ExecutionDtos.Progress;
 import com.example.demo.unreal.UnrealDtos.Ack;
 import com.example.demo.unreal.UnrealDtos.AckError;
-import com.example.demo.unreal.UnrealDtos.ExecutionAssign;
 import com.example.demo.unreal.UnrealDtos.ExecutionCompleted;
 import com.example.demo.unreal.UnrealDtos.ExecutionStarted;
 import com.example.demo.unreal.UnrealDtos.Hello;
+import com.example.demo.unreal.UnrealDtos.PalletSwapped;
 import com.example.demo.unreal.UnrealDtos.Inbound;
 import com.example.demo.unreal.UnrealDtos.StepReport;
 import lombok.extern.slf4j.Slf4j;
@@ -61,7 +61,7 @@ public class UnrealWebSocketHandler extends TextWebSocketHandler {
         if ("ack".equals(in.type())) {
             return; // shortcut: acks are not tracked because nothing is re-sent yet
         }
-        List<ExecutionAssign> resend = List.of();
+        List<UnrealNotifier.Outbound> resend = List.of();
         Ack ack;
         try {
             Progress progress = null;
@@ -70,8 +70,9 @@ public class UnrealWebSocketHandler extends TextWebSocketHandler {
                 case "execution.started" -> inbound.started(data(in, ExecutionStarted.class));
                 case "step.result" -> progress = inbound.step(data(in, StepReport.class));
                 case "execution.completed" -> progress = inbound.completed(data(in, ExecutionCompleted.class));
-                // shortcut: acked only; buffer reconciliation and pallet tracking come with pallet swap support.
-                case "state.snapshot", "pallet.swapped" -> {
+                case "pallet.swapped" -> inbound.palletSwapped(data(in, PalletSwapped.class));
+                // shortcut: acked only; buffer reconciliation is not done yet.
+                case "state.snapshot" -> {
                 }
                 default -> throw new UnrealException("UNKNOWN_TYPE", "unknown type " + in.type());
             }
@@ -86,7 +87,7 @@ public class UnrealWebSocketHandler extends TextWebSocketHandler {
             ack = new Ack(in.msgId(), false, null, new AckError("INTERNAL_ERROR", "server error"));
         }
         gateway.send("ack", ack);
-        resend.forEach(assign -> gateway.send("execution.assign", assign));
+        resend.forEach(m -> gateway.send(m.type(), m.data()));
     }
 
     private <T> T data(Inbound in, Class<T> type) {

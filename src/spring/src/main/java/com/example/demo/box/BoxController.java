@@ -48,4 +48,10 @@ public class BoxController {
     public BoxView get(@PathVariable long boxId) {
         return boxService.get(boxId);
     }
+
+    /** 관제 화면: this planned box is the QR-unreadable reject; exclude it and re-plan around its spot. */
+    @PostMapping("/{boxId}/exclude")
+    public BoxView exclude(@PathVariable long boxId) {
+        return boxService.exclude(boxId);
+    }
 }

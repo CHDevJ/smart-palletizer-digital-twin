@@ -1,0 +1,224 @@
+package com.example.demo.execution;
+
+import com.example.demo.algorithm.AlgorithmClient;
+import com.example.demo.algorithm.AlgorithmDtos;
+import com.example.demo.algorithm.AlgorithmException;
+import com.example.demo.algorithm.PlanMapper;
+import com.example.demo.domain.Box;
+import com.example.demo.domain.BoxStatus;
+import com.example.demo.domain.Execution;
+import com.example.demo.domain.ExecutionStatus;
+import com.example.demo.domain.ExecutionStep;
+import com.example.demo.domain.LoadJob;
+import com.example.demo.domain.LoadJobStatus;
+import com.example.demo.domain.PalletType;
+import com.example.demo.domain.Placement;
+import com.example.demo.domain.StepResult;
+import com.example.demo.repository.ExecutionRepository;
+import com.example.demo.repository.LoadJobRepository;
+import com.example.demo.unreal.UnrealNotifier;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Real loading of a confirmed plan (DT-34). The plan's coordinates are kept; boxes arrive in any order,
+ * so the server picks a box whose supporting boxes are already placed and sends it with step.assign,
+ * one at a time per pallet. When nothing is left on the pallet it asks Unreal to swap pallets.
+ * Boxes that lose their support to a rejected box are re-planned around the rest.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class LoadingDispatcher {
+
+    /** Two faces touch when their heights differ by less than this (cm, plan values have one decimal). */
+    private static final BigDecimal TOUCH_CM = new BigDecimal("0.05");
+    /** Below this share of its footprint on boxes that are still there, a box is re-planned (algorithm's lowest limit). */
+    private static final double MIN_SUPPORT = 0.6;
+
+    private final ExecutionRepository executionRepository;
+    private final LoadJobRepository loadJobRepository;
+    private final UnrealNotifier notifier;
+    private final AlgorithmClient algorithmClient;
+
+    /** A box was measured, rejected or excluded; the pallet it belongs to may move on. */
+    @Transactional
+    public void boxUpdated(Box box) {
+        if (box.getLoadJob() == null) {
+            return;
+        }
+        loadJobRepository.findWithLockById(box.getLoadJob().getId()); // same lock as Unreal reports
+        current(box.getLoadJob().getId()).ifPresent(this::advance);
+    }
+
+    /** The pallet being loaded: the first one that is not finished. */
+    public Optional<Execution> current(Long loadJobId) {
+        return executionRepository.findByLoadJobIdOrderByPalletSeqAsc(loadJobId).stream()
+                .filter(e -> e.getStatus() == ExecutionStatus.READY || e.getStatus() == ExecutionStatus.RUNNING)
+                .findFirst();
+    }
+
+    /** Sends the next box that can be placed, or finishes the pallet when every box is accounted for. */
+    public void advance(Execution e) {
+        if (e.getStatus() != ExecutionStatus.RUNNING || e.getDispatchedSeq() != null) {
+            return;
+        }
+        handleHoles(e);
+        Set<Integer> reported = reportedSeqs(e);
+        List<Placement> placements = e.placements();
+        Optional<Placement> next = placements.stream()
+                .filter(p -> !reported.contains(p.getSeq()))
+                .filter(p -> p.getBox().getStatus() == BoxStatus.BUFFERED)
+                .filter(p -> supporters(p, placements).stream().filter(s -> !isOut(s))
+                        .allMatch(s -> s.getBox().getStatus() == BoxStatus.PLACED))
+                .min(Comparator.comparingInt(Placement::getSeq));
+        if (next.isPresent()) {
+            e.dispatched(next.get().getSeq());
+            notifier.stepAssign(e, next.get());
+        } else if (reported.size() == placements.size()) {
+            finishPallet(e);
+        }
+    }
+
+    /**
+     * A rejected or failed box leaves a hole, and boxes planned on top of it lose their support.
+     * Those are re-planned around every box that keeps its spot (placed, or planned and still coming),
+     * in the plan's mode. What the algorithm cannot fit is recorded as SKIPPED (not loaded).
+     * shortcut: the algorithm is called inside the transaction that holds the load job lock (about a second).
+     */
+    private void handleHoles(Execution e) {
+        Set<Integer> reported = reportedSeqs(e);
+        List<Placement> placements = e.placements();
+        Set<Placement> out = new HashSet<>();
+        List<Placement> stranded = new ArrayList<>();
+        for (Placement p : placements.stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
+            if (isOut(p)) {
+                out.add(p);
+                if (!reported.contains(p.getSeq())) {
+                    skip(e, p, "BOX_" + p.getBox().getStatus().name());
+                }
+            } else if (!reported.contains(p.getSeq()) && p.getPosition().getZ().signum() > 0
+                    && supportRatio(p, supporters(p, placements).stream()
+                    .filter(s -> !out.contains(s) && !stranded.contains(s)).toList()) < MIN_SUPPORT) {
+                stranded.add(p);
+            }
+        }
+        if (stranded.isEmpty()) {
+            return;
+        }
+        List<AlgorithmDtos.FixedBox> fixed = placements.stream()
+                .filter(p -> !out.contains(p) && !stranded.contains(p)).map(PlanMapper::toFixed).toList();
+        PalletType pallet = e.getLoadJob().getPalletType();
+        Map<Long, AlgorithmDtos.Placement> spots = new HashMap<>();
+        try {
+            AlgorithmDtos.Plan replanned = algorithmClient.plan(new AlgorithmDtos.PlanRequest(e.getLoadJob().getId(),
+                    new AlgorithmDtos.Pallet(pallet.getLengthCm(), pallet.getWidthCm(), pallet.getMaxStackHeightCm()),
+                    stranded.stream().map(p -> PlanMapper.toBoxIn(p.getBox())).toList(),
+                    List.of(e.getPlan().getStrategy().algorithmMode()), fixed)).plans().get(0);
+            replanned.placements().forEach(p -> spots.put(p.boxId(), p));
+        } catch (AlgorithmException ex) {
+            log.warn("Re-plan of execution {} failed ({}), skipping {} boxes", e.getId(), ex.getCode(), stranded.size());
+        }
+        for (Placement p : stranded) {
+            AlgorithmDtos.Placement spot = spots.get(p.getBox().getId());
+            if (spot == null) {
+                skip(e, p, "NO_SUPPORT");
+                p.getBox().markFailed();
+            } else {
+                PlanMapper.moveTo(p, spot);
+            }
+        }
+    }
+
+    /** Not coming onto the pallet any more. */
+    private static boolean isOut(Placement p) {
+        BoxStatus status = p.getBox().getStatus();
+        return status == BoxStatus.REJECTED || status == BoxStatus.FAILED;
+    }
+
+    private static double supportRatio(Placement p, List<Placement> below) {
+        double area = below.stream().mapToDouble(q -> overlapLength(p, q, true) * overlapLength(p, q, false)).sum();
+        return area / (p.getSize().getX().doubleValue() * p.getSize().getY().doubleValue());
+    }
+
+    private static double overlapLength(Placement a, Placement b, boolean xAxis) {
+        double ca = (xAxis ? a.getPosition().getX() : a.getPosition().getY()).doubleValue();
+        double cb = (xAxis ? b.getPosition().getX() : b.getPosition().getY()).doubleValue();
+        double ha = (xAxis ? a.getSize().getX() : a.getSize().getY()).doubleValue() / 2;
+        double hb = (xAxis ? b.getSize().getX() : b.getSize().getY()).doubleValue() / 2;
+        return Math.max(0, Math.min(ca + ha, cb + hb) - Math.max(ca - ha, cb - hb));
+    }
+
+    private static void skip(Execution e, Placement p, String errorCode) {
+        e.addStep(ExecutionStep.builder().seq(p.getSeq()).box(p.getBox()).result(StepResult.SKIPPED)
+                .errorCode(errorCode).build());
+    }
+
+    private void finishPallet(Execution e) {
+        e.finish(ExecutionStatus.COMPLETED);
+        Optional<Execution> next = executionRepository.findByLoadJobIdOrderByPalletSeqAsc(e.getLoadJob().getId())
+                .stream().filter(x -> x.getPalletSeq() == e.getPalletSeq() + 1).findFirst();
+        if (next.isEmpty()) {
+            e.getLoadJob().changeStatus(LoadJobStatus.COMPLETED);
+        }
+        notifier.palletSwapRequest(e, next.orElse(null));
+    }
+
+    /** Unreal swapped the full pallet; hand it the next one. */
+    public void palletSwapped(Execution finished) {
+        executionRepository.findByLoadJobIdOrderByPalletSeqAsc(finished.getLoadJob().getId()).stream()
+                .filter(x -> x.getPalletSeq() == finished.getPalletSeq() + 1)
+                .filter(x -> x.getStatus() == ExecutionStatus.READY)
+                .findFirst()
+                .ifPresent(notifier::assignNext);
+    }
+
+    private static Set<Integer> reportedSeqs(Execution e) {
+        Set<Integer> seqs = new HashSet<>();
+        e.getSteps().forEach(s -> seqs.add(s.getSeq()));
+        return seqs;
+    }
+
+    /** Placements on the same pallet whose top face touches p's bottom face and overlaps its footprint. */
+    static List<Placement> supporters(Placement p, List<Placement> samePallet) {
+        BigDecimal bottom = p.getPosition().getZ();
+        if (bottom.signum() == 0) {
+            return List.of();
+        }
+        return samePallet.stream()
+                .filter(q -> q != p)
+                .filter(q -> q.getPosition().getZ().add(q.getSize().getZ()).subtract(bottom).abs().compareTo(TOUCH_CM) < 0)
+                .filter(q -> overlaps(q, p))
+                .toList();
+    }
+
+    /** Footprints overlap with positive area. Position is the bottom center, size is after rotation. */
+    private static boolean overlaps(Placement a, Placement b) {
+        return overlap1d(a.getPosition().getX(), a.getSize().getX(), b.getPosition().getX(), b.getSize().getX())
+                && overlap1d(a.getPosition().getY(), a.getSize().getY(), b.getPosition().getY(), b.getSize().getY());
+    }
+
+    private static boolean overlap1d(BigDecimal centerA, BigDecimal sizeA, BigDecimal centerB, BigDecimal sizeB) {
+        BigDecimal twiceDistance = centerA.subtract(centerB).abs().multiply(BigDecimal.valueOf(2));
+        return twiceDistance.compareTo(sizeA.add(sizeB).subtract(TOUCH_CM)) < 0;
+    }
+
+    /** For hello: what Unreal needs again after reconnecting. */
+    public List<Execution> currentExecutions() {
+        return executionRepository.findByStatusInOrderByIdAsc(List.of(ExecutionStatus.READY, ExecutionStatus.RUNNING))
+                .stream().map(Execution::getLoadJob).map(LoadJob::getId).distinct()
+                .map(this::current).flatMap(Optional::stream).toList();
+    }
+}
