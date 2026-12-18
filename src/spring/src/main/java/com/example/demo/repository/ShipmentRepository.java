@@ -9,10 +9,6 @@ import org.springframework.data.repository.query.Param;
 
 public interface ShipmentRepository extends JpaRepository<Shipment, String> {
 
-    /** Largest tracking number starting with the given prefix, or null. */
-    @Query("select max(s.trackingNo) from Shipment s where s.trackingNo like concat(:prefix, '%')")
-    String findMaxTrackingNoWithPrefix(@Param("prefix") String prefix);
-
     @Query("""
             select s from Shipment s
             where (:destinationCode is null or s.destination.code = :destinationCode)

@@ -111,5 +111,5 @@
   - 불량·실패 상자 위 상자는 알고리즘 `fixed`로 재계산(휴리스틱만). 실패하면 `SKIPPED`(`NO_SUPPORT`)
   - QR을 못 읽은 불량: 관제 담당자가 `POST /boxes/{boxId}/exclude`로 계획 상자를 배제 → `REJECTED`(`QR_UNREADABLE`) → 재계산·파레트 완료. 아직 안 들어온(`EXPECTED`) 상자만
   - `execution.completed`는 확인용(서버가 끝냄). 새 오류 코드 `STEP_NOT_ASSIGNED`, `EXECUTION_NOT_FINISHED`, `PLAN_EMPTY`, `NO_BOXES`, `BOX_NOT_AVAILABLE`
-  - 아직 안 한 것: 재계산을 잠금 안에서 부름(약 1초), 재계산된 상자의 `layer`는 null, 가상 박스 생성기(`/dev/virtual-boxes`)는 DT-35 스크립트가 생기면 지움
+  - 아직 안 한 것: 재계산을 잠금 안에서 부름(약 1초), 재계산된 상자의 `layer`는 null, (가상 박스 생성기 `/dev/virtual-boxes`는 DT-35 스크립트로 통일해서 지움)
   - 기존 PostgreSQL DB는 스키마가 바뀌어서(`execution.load_job_id` unique 해제, `box.measured_at` NULL 허용, 새 컬럼, 상태 값) 초기화해야 함

@@ -108,8 +108,8 @@ public class PlanFlowTest {
                 .content("{\"destinationId\":" + destinationId("D") + "}").exchange())
                 .hasStatus(HttpStatus.BAD_REQUEST)
                 .bodyJson().extractingPath("$.error.code").isEqualTo("NO_BOXES");
-        assertThat(mvc.post().uri("/api/v1/dev/virtual-boxes").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"destinationCode\":\"A\",\"count\":0}").exchange())
+        assertThat(mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
+                .content("{}").exchange())
                 .hasStatus(HttpStatus.BAD_REQUEST)
                 .bodyJson().extractingPath("$.error.code").isEqualTo("VALIDATION_ERROR");
     }
