@@ -19,7 +19,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from .packer import Layout, fragile_violations, heuristic_layout, metrics, to_plan
 from .pct_planner import PctPlanner
-from .schemas import BoxIn, Metrics, Pallet, Plan, PlanMode
+from .schemas import BoxIn, FixedBox, Metrics, Pallet, Plan, PlanMode
 
 MODE_SCORE: Dict[PlanMode, Callable[[Metrics], float]] = {
     # A: fill rate, lower stack breaks ties.
@@ -82,9 +82,11 @@ def choose(pool: Sequence[Layout], pallet: Pallet, modes: Sequence[PlanMode],
 
 
 def make_plans(boxes: Sequence[BoxIn], pallet: Pallet, modes: Sequence[PlanMode],
-               pct: Optional[PctPlanner] = None, seed: int = 0) -> tuple[List[Plan], Dict[PlanMode, str]]:
-    pool: List[Layout] = [heuristic_layout(boxes, pallet, m) for m in PlanMode]
-    if pct is not None:
+               pct: Optional[PctPlanner] = None, seed: int = 0,
+               fixed: Sequence[FixedBox] = ()) -> tuple[List[Plan], Dict[PlanMode, str]]:
+    pool: List[Layout] = [heuristic_layout(boxes, pallet, m, fixed=fixed) for m in PlanMode]
+    # shortcut: the PCT model cannot start from boxes already on the pallet, so a re-plan uses the heuristic only.
+    if pct is not None and not fixed:
         pool += pct.layouts(boxes, pallet, seed=seed)
 
     chosen = choose(pool, pallet, modes)

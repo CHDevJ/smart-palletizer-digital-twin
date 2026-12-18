@@ -46,7 +46,7 @@ public final class PlanMapper {
                 boxIns, modes);
     }
 
-    private static BoxIn toBoxIn(Box box) {
+    public static BoxIn toBoxIn(Box box) {
         SizeCm size = box.getMeasured() != null ? box.getMeasured() : box.getNominal();
         BigDecimal weight = box.getShipment() == null ? null : box.getShipment().getWeightKg();
         List<String> handling = box.getShipment() == null ? List.of()
@@ -133,6 +133,22 @@ public final class PlanMapper {
             return box.getShipment().getWeightKg().doubleValue();
         }
         return p.w() * p.l() * p.h() * KG_PER_CM3_DEFAULT;
+    }
+
+    /** A placement as an obstacle for a re-plan: bottom center back to the left-front-bottom corner. */
+    public static AlgorithmDtos.FixedBox toFixed(Placement p) {
+        BigDecimal two = BigDecimal.valueOf(2);
+        Vec3Cm size = p.getSize(), pos = p.getPosition();
+        return new AlgorithmDtos.FixedBox(p.getBox().getId(),
+                pos.getX().subtract(size.getX().divide(two)), pos.getY().subtract(size.getY().divide(two)), pos.getZ(),
+                size.getX(), size.getY(), size.getZ());
+    }
+
+    /** Moves a placement to the spot the algorithm found for it (same conversion as {@link #toPlan}). */
+    public static void moveTo(Placement target, AlgorithmDtos.Placement p) {
+        target.moveTo(new Vec3Cm(cm(p.w()), cm(p.l()), cm(p.h())),
+                new Vec3Cm(cm(p.x() + p.w() / 2), cm(p.y() + p.l() / 2), cm(p.z())),
+                p.rot() == 1 ? 90 : 0);
     }
 
     /** cm, one decimal place. */

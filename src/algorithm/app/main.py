@@ -90,7 +90,8 @@ def plan(req: PlanRequest) -> PlanResponse:
         raise ApiError(503, "MODEL_NOT_READY", "모델을 불러오는 중입니다.")
 
     t0 = time.perf_counter()
-    plans, sources = make_plans(req.boxes, req.pallet, req.modes, pct=app.state.pct, seed=req.load_job_id)
+    plans, sources = make_plans(req.boxes, req.pallet, req.modes, pct=app.state.pct, seed=req.load_job_id,
+                                fixed=req.fixed)
     if all(not p.placements for p in plans):
         raise ApiError(
             422,

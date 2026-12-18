@@ -49,8 +49,12 @@ public final class UnrealDtos {
                                   int palletCount, PalletSize pallet, List<PlacementDto> placements) {
     }
 
-    /** Place this box now; the server picked it because the boxes under it are placed. */
-    public record StepAssign(Long executionId, int seq, Long boxId) {
+    /**
+     * Place this box now; the server picked it because the boxes under it are placed.
+     * Carries the spot too, because a re-plan can move it from what execution.assign said.
+     */
+    public record StepAssign(Long executionId, int seq, Long boxId, Vec3CmDto sizeCm, Vec3CmDto positionCm,
+                             int yawDeg) {
     }
 
     /** @param nextPalletId null after the last pallet of the plan */

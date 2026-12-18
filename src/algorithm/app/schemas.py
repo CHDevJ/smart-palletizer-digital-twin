@@ -33,10 +33,23 @@ class BoxIn(BaseModel):
     handling: List[Handling] = Field(default_factory=list)
 
 
+class FixedBox(BaseModel):
+    """A box that already has its spot on the pallet (placed, or planned and kept). Corner + rotated size, cm."""
+    box_id: int
+    x: float
+    y: float
+    z: float
+    w: float = Field(gt=0)
+    l: float = Field(gt=0)
+    h: float = Field(gt=0)
+
+
 class PlanRequest(BaseModel):
     load_job_id: int
     pallet: Pallet
     boxes: List[BoxIn] = Field(min_length=1)
+    # Re-plan around these (DT-34: a rejected box leaves a hole). Only the heuristic supports it.
+    fixed: List[FixedBox] = Field(default_factory=list)
     modes: List[PlanMode] = Field(
         default_factory=lambda: [PlanMode.volume, PlanMode.balanced, PlanMode.stable]
     )

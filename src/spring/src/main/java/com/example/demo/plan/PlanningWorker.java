@@ -111,8 +111,13 @@ public class PlanningWorker {
             AlgorithmDtos.Plan last = first;
             while (!unplaced(last).isEmpty() && !last.placements().isEmpty() && pallets.size() < byId.size()) {
                 List<BoxIn> rest = unplaced(last).stream().map(byId::get).toList();
-                last = algorithmClient.plan(new PlanRequest(request.loadJobId(), request.pallet(), rest,
-                        List.of(first.mode()))).plans().get(0);
+                try {
+                    last = algorithmClient.plan(new PlanRequest(request.loadJobId(), request.pallet(), rest,
+                            List.of(first.mode()))).plans().get(0);
+                } catch (AlgorithmException e) {
+                    if (!"PLAN_INFEASIBLE".equals(e.getCode())) throw e;
+                    break; // none of the rest fits a pallet: they stay unplaced
+                }
                 pallets.add(last);
             }
             result.add(pallets);

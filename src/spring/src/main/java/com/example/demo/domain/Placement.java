@@ -77,6 +77,14 @@ public class Placement {
         this.layer = layer;
     }
 
+    /** Re-planned spot after a box under it dropped out (DT-34). Layer is unknown until counted again. */
+    public void moveTo(Vec3Cm size, Vec3Cm position, int yawDeg) {
+        this.size = size;
+        this.position = position;
+        this.yawDeg = yawDeg;
+        this.layer = null;
+    }
+
     void attachTo(Plan plan) {
         this.plan = plan;
     }

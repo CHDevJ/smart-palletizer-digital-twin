@@ -81,7 +81,8 @@ public class UnrealNotifier {
     }
 
     StepAssign stepAssignOf(Execution e, Placement p) {
-        return new StepAssign(e.getId(), p.getSeq(), p.getBox().getId());
+        return new StepAssign(e.getId(), p.getSeq(), p.getBox().getId(), Vec3CmDto.of(p.getSize()),
+                Vec3CmDto.of(p.getPosition()), p.getYawDeg());
     }
 
     /** @param next null when this was the last pallet */

@@ -1,5 +1,9 @@
 package com.example.demo.execution;
 
+import com.example.demo.algorithm.AlgorithmClient;
+import com.example.demo.algorithm.AlgorithmDtos;
+import com.example.demo.algorithm.AlgorithmException;
+import com.example.demo.algorithm.PlanMapper;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.BoxStatus;
 import com.example.demo.domain.Execution;
@@ -7,19 +11,24 @@ import com.example.demo.domain.ExecutionStatus;
 import com.example.demo.domain.ExecutionStep;
 import com.example.demo.domain.LoadJob;
 import com.example.demo.domain.LoadJobStatus;
+import com.example.demo.domain.PalletType;
 import com.example.demo.domain.Placement;
 import com.example.demo.domain.StepResult;
 import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.unreal.UnrealNotifier;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -27,7 +36,9 @@ import java.util.Set;
  * Real loading of a confirmed plan (DT-34). The plan's coordinates are kept; boxes arrive in any order,
  * so the server picks a box whose supporting boxes are already placed and sends it with step.assign,
  * one at a time per pallet. When nothing is left on the pallet it asks Unreal to swap pallets.
+ * Boxes that lose their support to a rejected box are re-planned around the rest.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class LoadingDispatcher {
@@ -38,6 +49,7 @@ public class LoadingDispatcher {
     private final ExecutionRepository executionRepository;
     private final LoadJobRepository loadJobRepository;
     private final UnrealNotifier notifier;
+    private final AlgorithmClient algorithmClient;
 
     /** A measured box entered the line (or was rejected); the pallet it belongs to may move on. */
     @Transactional
@@ -61,7 +73,7 @@ public class LoadingDispatcher {
         if (e.getStatus() != ExecutionStatus.RUNNING || e.getDispatchedSeq() != null) {
             return;
         }
-        skipUnplaceable(e);
+        handleHoles(e);
         Set<Integer> reported = reportedSeqs(e);
         List<Placement> placements = e.placements();
         Optional<Placement> next = placements.stream()
@@ -78,30 +90,58 @@ public class LoadingDispatcher {
     }
 
     /**
-     * A rejected or failed box leaves a hole; boxes planned on top of it can never be placed.
-     * shortcut: they are recorded as SKIPPED (not loaded); re-planning the rest around fixed boxes needs the
-     * algorithm to accept already placed boxes (DT-34, next step).
+     * A rejected or failed box leaves a hole, and boxes planned on top of it lose their support.
+     * Those are re-planned around every box that keeps its spot (placed, or planned and still coming),
+     * in the plan's mode. What the algorithm cannot fit is recorded as SKIPPED (not loaded).
+     * shortcut: the algorithm is called inside the transaction that holds the load job lock (about a second).
      */
-    private void skipUnplaceable(Execution e) {
+    private void handleHoles(Execution e) {
         Set<Integer> reported = reportedSeqs(e);
         List<Placement> placements = e.placements();
         Set<Placement> out = new HashSet<>();
+        List<Placement> stranded = new ArrayList<>();
         for (Placement p : placements.stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
             BoxStatus status = p.getBox().getStatus();
-            boolean boxOut = status == BoxStatus.REJECTED || status == BoxStatus.FAILED;
-            boolean noSupport = supporters(p, placements).stream().anyMatch(out::contains);
-            if (!boxOut && !noSupport) {
-                continue;
-            }
-            out.add(p);
-            if (!reported.contains(p.getSeq())) {
-                e.addStep(ExecutionStep.builder().seq(p.getSeq()).box(p.getBox()).result(StepResult.SKIPPED)
-                        .errorCode(boxOut ? "BOX_" + status.name() : "NO_SUPPORT").build());
-                if (!boxOut) {
-                    p.getBox().markFailed();
+            if (status == BoxStatus.REJECTED || status == BoxStatus.FAILED) {
+                out.add(p);
+                if (!reported.contains(p.getSeq())) {
+                    skip(e, p, "BOX_" + status.name());
                 }
+            } else if (!reported.contains(p.getSeq())
+                    && supporters(p, placements).stream().anyMatch(s -> out.contains(s) || stranded.contains(s))) {
+                stranded.add(p);
             }
         }
+        if (stranded.isEmpty()) {
+            return;
+        }
+        List<AlgorithmDtos.FixedBox> fixed = placements.stream()
+                .filter(p -> !out.contains(p) && !stranded.contains(p)).map(PlanMapper::toFixed).toList();
+        PalletType pallet = e.getLoadJob().getPalletType();
+        Map<Long, AlgorithmDtos.Placement> spots = new HashMap<>();
+        try {
+            AlgorithmDtos.Plan replanned = algorithmClient.plan(new AlgorithmDtos.PlanRequest(e.getLoadJob().getId(),
+                    new AlgorithmDtos.Pallet(pallet.getLengthCm(), pallet.getWidthCm(), pallet.getMaxStackHeightCm()),
+                    stranded.stream().map(p -> PlanMapper.toBoxIn(p.getBox())).toList(),
+                    List.of(e.getPlan().getStrategy().algorithmMode()), fixed)).plans().get(0);
+            replanned.placements().forEach(p -> spots.put(p.boxId(), p));
+        } catch (AlgorithmException ex) {
+            log.warn("Re-plan of execution {} failed ({}), skipping {} boxes", e.getId(), ex.getCode(), stranded.size());
+        }
+        for (Placement p : stranded) {
+            AlgorithmDtos.Placement spot = spots.get(p.getBox().getId());
+            if (spot == null) {
+                skip(e, p, "NO_SUPPORT");
+                p.getBox().markFailed();
+            } else {
+                PlanMapper.moveTo(p, spot);
+            }
+        }
+    }
+
+    private static void skip(Execution e, Placement p, String errorCode) {
+        e.addStep(ExecutionStep.builder().seq(p.getSeq()).box(p.getBox()).result(StepResult.SKIPPED)
+                .errorCode(errorCode).build());
     }
 
     private void finishPallet(Execution e) {
