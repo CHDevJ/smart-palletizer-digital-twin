@@ -1,5 +1,6 @@
 package com.example.demo.execution;
 
+import com.example.demo.stream.WebNotifier;
 import com.example.demo.algorithm.AlgorithmClient;
 import com.example.demo.algorithm.AlgorithmDtos;
 import com.example.demo.algorithm.AlgorithmException;
@@ -52,6 +53,7 @@ public class LoadingDispatcher {
     private final LoadJobRepository loadJobRepository;
     private final UnrealNotifier notifier;
     private final AlgorithmClient algorithmClient;
+    private final WebNotifier webNotifier;
 
     /** A box was measured, rejected or excluded; the pallet it belongs to may move on. */
     @Transactional
@@ -161,9 +163,11 @@ public class LoadingDispatcher {
         return Math.max(0, Math.min(ca + ha, cb + hb) - Math.max(ca - ha, cb - hb));
     }
 
-    private static void skip(Execution e, Placement p, String errorCode) {
-        e.addStep(ExecutionStep.builder().seq(p.getSeq()).box(p.getBox()).result(StepResult.SKIPPED)
-                .errorCode(errorCode).build());
+    private void skip(Execution e, Placement p, String errorCode) {
+        ExecutionStep step = ExecutionStep.builder().seq(p.getSeq()).box(p.getBox()).result(StepResult.SKIPPED)
+                .errorCode(errorCode).build();
+        e.addStep(step);
+        webNotifier.executionStep(e, step);
     }
 
     private void finishPallet(Execution e) {
@@ -174,6 +178,7 @@ public class LoadingDispatcher {
             e.getLoadJob().changeStatus(LoadJobStatus.COMPLETED);
         }
         notifier.palletSwapRequest(e, next.orElse(null));
+        webNotifier.palletCompleted(e, next.orElse(null));
     }
 
     /** Unreal swapped the full pallet; hand it the next one. */

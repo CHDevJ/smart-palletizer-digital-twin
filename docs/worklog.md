@@ -113,3 +113,7 @@
   - `execution.completed`는 확인용(서버가 끝냄). 새 오류 코드 `STEP_NOT_ASSIGNED`, `EXECUTION_NOT_FINISHED`, `PLAN_EMPTY`, `NO_BOXES`, `BOX_NOT_AVAILABLE`
   - 아직 안 한 것: 재계산을 잠금 안에서 부름(약 1초), 재계산된 상자의 `layer`는 null, (가상 박스 생성기 `/dev/virtual-boxes`는 DT-35 스크립트로 통일해서 지움)
   - 기존 PostgreSQL DB는 스키마가 바뀌어서(`execution.load_job_id` unique 해제, `box.measured_at` NULL 허용, 새 컬럼, 상태 값) 초기화해야 함
+- Spring 관제 화면 실시간 알림 SSE `GET /stream` (Jira DT-38, DT-34 위)
+  - 이벤트: `box.updated`, `buffer.updated`, `load-job.created`/`cancelled`, `plan.generated`/`failed`/`confirmed`, `execution.started`/`step`, `pallet.completed`/`swapped` (`openapi.yaml` 표)
+  - DB 커밋 뒤에만 보냄(`WebNotifier`, 언리얼과 같은 방식). `destinationId`로 걸러 받기, `Last-Event-ID`로 최근 5분 다시 받기, 15초 ping
+  - 아직 안 한 것: 이벤트는 서버 메모리에만 있어서 서버를 다시 켜면 id가 1부터. 웹이 처음 열 때는 REST로 현재 상태를 받아야 함

@@ -37,7 +37,7 @@ public final class PlanDtos {
             Vec3CmDto centerOfGravityCm,
             int palletCount) {
 
-        static PlanSummary of(Plan plan) {
+        public static PlanSummary of(Plan plan) {
             return new PlanSummary(plan.getId(), plan.getStrategy(), plan.getPlacedCount(),
                     List.copyOf(plan.getUnplacedBoxIds()), plan.getFillRatePct(), plan.getStabilityScore(),
                     plan.getEstimatedDurationSec(), plan.getStackHeightCm(), plan.getLayerCount(),

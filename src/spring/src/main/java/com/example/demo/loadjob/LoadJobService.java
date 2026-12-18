@@ -1,5 +1,6 @@
 package com.example.demo.loadjob;
 
+import com.example.demo.stream.WebNotifier;
 import com.example.demo.common.ApiException;
 import com.example.demo.common.PageResponse;
 import com.example.demo.domain.Box;
@@ -56,6 +57,7 @@ public class LoadJobService {
     private final PlanRepository planRepository;
     private final PlanService planService;
     private final UnrealNotifier unrealNotifier;
+    private final WebNotifier webNotifier;
 
     @Transactional
     public LoadJobDetail createManual(CreateLoadJobRequest request) {
@@ -81,6 +83,7 @@ public class LoadJobService {
         boxes.forEach(box -> box.assignTo(job));
         job.getBoxes().addAll(boxes);
         planService.startPlanning(job);
+        webNotifier.loadJobCreated(job);
         return detail(job);
     }
 
@@ -127,6 +130,7 @@ public class LoadJobService {
             executions.add(executionRepository.save(new Execution(job, plan, pallet, today)));
         }
         unrealNotifier.confirmed(executions.get(0));
+        webNotifier.planConfirmed(job, plan, executions);
         return new ConfirmResult(job.getId(), job.getStatus(), plan.getId(), executions.get(0).getId(),
                 job.getConfirmedAt());
     }
@@ -155,6 +159,7 @@ public class LoadJobService {
         boxRepository.findByLoadJobIdOrderByIdAsc(job.getId()).forEach(Box::release);
         job.getBoxes().clear();
         job.changeStatus(LoadJobStatus.CANCELLED);
+        webNotifier.loadJobCancelled(job);
         return summary(job);
     }
 

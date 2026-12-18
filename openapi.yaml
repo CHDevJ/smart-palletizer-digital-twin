@@ -538,26 +538,26 @@ paths:
       tags: [stream]
       summary: 진행 상태 스트림 (웹 전용)
       description: |
-        `text/event-stream`. 측정부터 적재 완료까지 모든 변화를 보냅니다. 언리얼은 쓰지 않습니다.
+        `text/event-stream`. 측정부터 적재 완료까지 바뀐 것을 보냅니다(DT-38). 언리얼은 쓰지 않습니다.
 
-        - 이벤트마다 `id`를 붙입니다. 다시 연결할 때 `Last-Event-ID` 헤더로 놓친 이벤트를 받습니다(최근 5분치).
+        - 이벤트마다 `id`를 붙입니다. 다시 연결할 때 `Last-Event-ID` 헤더로 놓친 이벤트를 받습니다(최근 5분치, 서버 메모리. 서버를 다시 켜면 id가 1부터).
         - 15초마다 `: ping` 주석 한 줄을 보냅니다.
+        - DB에 저장된 뒤에만 보냅니다. `destinationId`를 주면 그 도착지 이벤트와 도착지가 없는 이벤트(QR을 못 읽은 불량)만 받습니다.
+        - `data`는 JSON 한 줄입니다.
 
-        | event | 보내는 시점 | data 주요 필드 |
+        | event | 보내는 시점 | data |
         |---|---|---|
-        | `box.measured` | 측정 등록 직후 | `boxId`, `destinationId`, `measuredCm`, `status` |
-        | `buffer.updated` | 버퍼 수가 바뀔 때 | `destinationId`, `count`, `capacity` |
-        | `load-job.created` | 적재 작업 생성 | `loadJobId`, `destinationId`, `boxCount`, `createdBy` |
-        | `plan.generating` | 적재안 계산 시작 | `loadJobId` |
-        | `plan.generated` | 적재안 3개 완성 | `loadJobId`, `planIds`, 전략별 요약 지표 |
-        | `plan.failed` | 적재안 계산 실패 | `loadJobId`, `errorCode`, `message` |
-        | `plan.confirmed` | 웹에서 확정 | `loadJobId`, `planId`, `executionId` |
-        | `execution.ready` | 실행이 언리얼을 기다림 | `executionId`, `destinationId` |
-        | `execution.started` | 언리얼 적재 시작 | `executionId`, `robotId`, `palletId` |
-        | `execution.step` | 상자 하나 놓음/실패 | `executionId`, `seq`, `boxId`, `result`, `progress` |
-        | `execution.completed` | 실행 성공 종료 | `executionId`, `placed`, `actualDurationSec` |
-        | `execution.failed` | 실행 실패 종료 | `executionId`, `failed`, `errorCode` |
-        | `pallet.swapped` | 지게차 팔레트 교체 | `destinationId`, `newPalletId` |
+        | `box.updated` | 측정 등록, 불량, 관제 배제 | `GET /boxes/{boxId}`와 같은 모양 |
+        | `buffer.updated` | 버퍼(측정 OK, 아직 안 놓음) 수가 바뀔 때 | `destinationId`, `count`, `capacity` |
+        | `load-job.created` | 시뮬레이션 시작 (`POST /load-jobs`) | `loadJobId`, `destinationId`, `boxCount` |
+        | `load-job.cancelled` | 취소 | `loadJobId`, `destinationId` |
+        | `plan.generated` | 적재안 3개 완성 | `loadJobId`, `destinationId`, `plans`(`GET /load-jobs/{id}/plans`의 items와 같음, `palletCount` 포함) |
+        | `plan.failed` | 적재안 계산 실패 | `loadJobId`, `destinationId`, `errorCode` |
+        | `plan.confirmed` | 웹에서 확정 | `loadJobId`, `destinationId`, `planId`, `executionIds`, `palletIds` (파레트 순서) |
+        | `execution.started` | 언리얼이 파레트 적재 시작 | `executionId`, `destinationId`, `palletId`, `robotId`, `palletSeq`, `palletCount` |
+        | `execution.step` | 상자 하나 놓음·실패, 서버가 건너뜀 | `executionId`, `destinationId`, `seq`, `boxId`, `result`(`PLACED`·`FAILED`·`SKIPPED`), `errorCode`, `progress` |
+        | `pallet.completed` | 파레트의 모든 상자가 끝남 | `executionId`, `destinationId`, `palletId`, `nextPalletId`(마지막이면 null = 적재 작업 완료), `progress` |
+        | `pallet.swapped` | 지게차가 파레트 교체 | `destinationId`, `executionId`, `removedPalletId`, `newPalletId` |
       parameters:
         - { name: destinationId, in: query, required: false, description: 빼면 전체, schema: { type: integer } }
         - { name: Last-Event-ID, in: header, required: false, schema: { type: string } }
@@ -568,9 +568,9 @@ paths:
             text/event-stream:
               schema: { type: string }
               example: |
-                id: 5821
-                event: buffer.updated
-                data: {"destinationId":3,"count":7,"capacity":10,"at":"2026-12-15T09:29:40+09:00"}
+                id:5821
+                event:buffer.updated
+                data:{"destinationId":3,"count":7,"capacity":10}
 
 components:
   parameters:

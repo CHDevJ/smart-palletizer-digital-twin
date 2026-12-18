@@ -1,5 +1,6 @@
 package com.example.demo.plan;
 
+import com.example.demo.stream.WebNotifier;
 import com.example.demo.algorithm.AlgorithmClient;
 import com.example.demo.algorithm.AlgorithmDtos;
 import com.example.demo.algorithm.AlgorithmDtos.BoxIn;
@@ -42,17 +43,19 @@ public class PlanningWorker {
     private final PlanRepository planRepository;
     private final AlgorithmClient algorithmClient;
     private final UnrealNotifier unrealNotifier;
+    private final WebNotifier webNotifier;
     private final TransactionTemplate tx;
 
     public PlanningWorker(LoadJobRepository loadJobRepository, BoxRepository boxRepository,
                           PlanRepository planRepository, AlgorithmClient algorithmClient,
-                          UnrealNotifier unrealNotifier,
+                          UnrealNotifier unrealNotifier, WebNotifier webNotifier,
                           PlatformTransactionManager transactionManager) {
         this.loadJobRepository = loadJobRepository;
         this.boxRepository = boxRepository;
         this.planRepository = planRepository;
         this.algorithmClient = algorithmClient;
         this.unrealNotifier = unrealNotifier;
+        this.webNotifier = webNotifier;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -87,6 +90,7 @@ public class PlanningWorker {
                 }
                 job.planSucceeded();
                 unrealNotifier.plansReady(job, plans);
+                webNotifier.plansGenerated(job, plans);
                 log.info("Load job {} planned: {} plans", loadJobId, plans.size());
             }));
         } catch (AlgorithmException e) {
@@ -132,6 +136,7 @@ public class PlanningWorker {
     private void markFailed(long loadJobId, int requestNo, String code) {
         tx.executeWithoutResult(status -> currentJob(loadJobId, requestNo).ifPresent(job -> {
             job.planFailed(code);
+            webNotifier.planFailed(job, code);
             log.warn("Load job {} plan failed: {}", loadJobId, code);
         }));
     }

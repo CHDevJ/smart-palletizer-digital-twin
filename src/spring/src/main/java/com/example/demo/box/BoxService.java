@@ -1,5 +1,6 @@
 package com.example.demo.box;
 
+import com.example.demo.stream.WebNotifier;
 import com.example.demo.box.BoxDtos.BoxView;
 import com.example.demo.box.BoxDtos.Buffer;
 import com.example.demo.box.BoxDtos.MeasurementCreate;
@@ -41,6 +42,7 @@ public class BoxService {
     private final ShipmentService shipmentService;
     private final BoxIntakeService boxIntakeService;
     private final LoadingDispatcher loadingDispatcher;
+    private final WebNotifier webNotifier;
 
     /** @param created false when the tracking number was already measured OK (replayed request). */
     public record Measured(MeasurementResult result, boolean created) {
@@ -167,6 +169,7 @@ public class BoxService {
         }
         box.excludeAsUnreadable();
         loadingDispatcher.boxUpdated(box);
+        webNotifier.boxUpdated(box, boxIntakeService.bufferCount(box.getDestination()));
         return BoxView.of(box);
     }
 
