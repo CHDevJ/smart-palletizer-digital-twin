@@ -107,7 +107,7 @@ public class PlanningWorker {
      *
      * @return per mode, the algorithm plan of each pallet in order
      */
-    List<List<AlgorithmDtos.Plan>> planAllPallets(PlanRequest request) {
+    public List<List<AlgorithmDtos.Plan>> planAllPallets(PlanRequest request) {
         Map<Long, BoxIn> byId = request.boxes().stream().collect(Collectors.toMap(BoxIn::boxId, b -> b));
         List<List<AlgorithmDtos.Plan>> result = new ArrayList<>();
         for (AlgorithmDtos.Plan first : algorithmClient.plan(request).plans()) {

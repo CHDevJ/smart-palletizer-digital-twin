@@ -533,6 +533,32 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------- 6. SSE ----------
+  /load-jobs/{loadJobId}/comparison:
+    get:
+      tags: [stream]
+      summary: as-is / to-be 비교 — 신고 크기 계획 vs 실측 크기 계획 (DT-41)
+      description: |
+        「프론트 화면 구성(초안)」 4번 "가. 실측 없이" (12-18 결정). 확정된 적재 작업에서 측정된 상자만(불량 제외) 비교합니다.
+        - `asIs`: 신고(QR) 크기로 만든 확정 안의 자리에 실측 크기 상자를 놓았을 때. 상자는 계획 자리 중심에, 계획의 긴 변 방향으로 놓고,
+          계획상 아래에 있던 상자들의 실측 윗면 위에 올린다. 옆 상자와 겹친 상자(`overlapping`), 팔레트 밖으로 나간 상자(`outOfPallet`),
+          높이 제한을 넘은 상자(`overHeight`), 그 합집합(`problemBoxes`, `problemBoxIds`), 확정 안의 적재율과 실측 기준 최고 높이
+        - `toBe`: 같은 상자를 실측 크기로 같은 모드로 다시 계산(파레트 여러 개). 파레트 수, 놓은 수, 못 놓은 수, 평균 적재율, 최고 높이
+        - 알고리즘 서버를 바로 부르므로 수 초 걸립니다. 저장하지 않습니다
+        - 확정 전이거나 측정된 상자가 없으면 409 `COMPARISON_NOT_READY`, 알고리즘 실패는 503(알고리즘 오류 코드)
+      parameters:
+        - $ref: '#/components/parameters/LoadJobIdPath'
+      responses:
+        '200':
+          description: 비교 결과
+          content:
+            application/json:
+              example:
+                loadJobId: 42
+                strategy: B
+                boxes: 10
+                asIs: { palletCount: 1, fillRatePct: 63.27, stackHeightCm: 62.4, problemBoxes: 2, overlapping: 2, outOfPallet: 0, overHeight: 0, problemBoxIds: [1018, 1021] }
+                toBe: { palletCount: 1, placedCount: 10, unplacedCount: 0, fillRatePct: 61.9, stackHeightCm: 64.0 }
+        '404': { $ref: '#/components/responses/NotFound' }
   /metrics:
     get:
       tags: [stream]
@@ -544,7 +570,7 @@ paths:
           실물(`9000…`)은 2배로 저장되므로 2로 나눠 실제 cm. 평균, 최대, 허용오차(1.0cm) 넘은 상자 수
         - `loading`: 완료된 파레트 수, 놓은 상자 수, 파레트 평균 적재 시간(시작→완료, 언리얼 배속 영향 받음), 상자당 평균, 확정된 안의 평균 적재율과 파레트 수
         - 값이 없으면(측정 전 등) 비율·평균은 null. `destinationId`를 주면 그 도착지만(QR을 못 읽은 불량은 도착지가 없어 전체에서만 셈)
-        - as-is/to-be 비교는 기준이 정해지면 따로
+        - as-is/to-be 비교는 적재 작업마다 `GET /load-jobs/{id}/comparison`
       parameters:
         - { name: destinationId, in: query, required: false, schema: { type: integer } }
       responses:
