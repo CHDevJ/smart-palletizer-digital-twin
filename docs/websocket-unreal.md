@@ -30,7 +30,7 @@
 - 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel`, `step.assign`, `pallet.swap.request`, `control` 보내기. `hello`, `execution.started`, `step.result`, `execution.completed`, `pallet.swapped` 처리. 받은 메시지마다 `ack`
 - `ack`만 하고 처리 안 함: `state.snapshot`, `pallet.shot`(사진 촬영 신호. 사진 파일은 HTTP `PUT /api/v1/plans/{planId}/pallets/{palletSeq}/image`로 올림, DT-42)
 - 아직 없음: 서버의 5초 재전송과 15초 ping, 언리얼 연결 여러 개(마지막 연결 하나만 씀)
-- 언리얼이 연결돼 있지 않을 때 생긴 메시지는 버린다. 다시 연결하면 `hello`로 도착지마다 진행 중인 파레트의 `execution.assign`과, 결과를 아직 안 받은 `step.assign`을 다시 받는다
+- 언리얼이 연결돼 있지 않을 때 생긴 메시지는 버린다. 다시 연결하면 `hello`로 확정을 기다리는 적재 작업의 `plan.preview`(못 찍은 적재안 사진을 찍도록, DT-45), 도착지마다 진행 중인 파레트의 `execution.assign`, 결과를 아직 안 받은 `step.assign`을 다시 받는다
 - `robotId`는 `hello`의 `robots`에서 도착지별로 기억한다. 없으면 `null`
 - `palletId`는 백엔드가 확정할 때 파레트마다 만들어 `execution.assign`으로 보낸다. `execution.started`의 값으로 덮어쓰지 않는다
 - `meshCode`는 아직 정하는 곳이 없어서 `null`
@@ -44,7 +44,7 @@
 |---|---|
 | 주소 | `ws://<서버>/ws/unreal` |
 | 형식 | 텍스트 프레임 하나에 JSON 메시지 하나 |
-| 연결 직후 | 언리얼이 `hello`를 먼저 보냄. 서버는 도착지마다 진행 중인 파레트의 `execution.assign`과 결과를 아직 안 받은 `step.assign`을 다시 보냄 |
+| 연결 직후 | 언리얼이 `hello`를 먼저 보냄. 서버는 확정을 기다리는 적재 작업의 `plan.preview`와 도착지마다 진행 중인 파레트의 `execution.assign`과 결과를 아직 안 받은 `step.assign`을 다시 보냄 |
 | 수신 확인 | 상대가 보낸 메시지는 모두 `ack`로 답함. `ack`가 5초 안에 없으면 같은 `msgId`로 다시 보냄 |
 | 살아 있음 확인 | 서버가 15초마다 WebSocket ping. 연결이 끊기면 언리얼이 3초 뒤 다시 연결 |
 | 단위·좌표 | cm, 팔레트 기준. `positionCm`은 상자 바닥 중심. 회전은 `yawDeg` 0 또는 90 |

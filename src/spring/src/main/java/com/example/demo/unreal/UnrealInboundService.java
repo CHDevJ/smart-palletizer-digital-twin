@@ -8,6 +8,7 @@ import com.example.demo.domain.Box;
 import com.example.demo.domain.Execution;
 import com.example.demo.domain.ExecutionStatus;
 import com.example.demo.domain.ExecutionStep;
+import com.example.demo.domain.LoadJob;
 import com.example.demo.domain.LoadJobStatus;
 import com.example.demo.domain.Placement;
 import com.example.demo.domain.StepResult;
@@ -16,6 +17,7 @@ import com.example.demo.execution.ExecutionDtos.Progress;
 import com.example.demo.execution.LoadingDispatcher;
 import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
+import com.example.demo.repository.PlanRepository;
 import com.example.demo.unreal.UnrealDtos.ExecutionCompleted;
 import com.example.demo.unreal.UnrealDtos.ExecutionStarted;
 import com.example.demo.unreal.UnrealDtos.Hello;
@@ -43,14 +45,22 @@ public class UnrealInboundService {
     private final LoadingDispatcher dispatcher;
     private final WebNotifier webNotifier;
     private final BoxRepository boxRepository;
+    private final PlanRepository planRepository;
 
-    /** @return to send again after the ack: execution.assign of each pallet being loaded, and its pending step.assign */
+    /**
+     * @return to send again after the ack: plan.preview of each job waiting for confirmation (so Unreal can take the
+     * plan pictures it missed, DT-45), execution.assign of each pallet being loaded, and its pending step.assign
+     */
     @Transactional(readOnly = true)
     public List<UnrealNotifier.Outbound> hello(Hello hello) {
         if (hello.robots() != null) {
             hello.robots().forEach(r -> gateway.registerRobot(r.destinationId(), r.robotId()));
         }
         List<UnrealNotifier.Outbound> resend = new ArrayList<>();
+        for (LoadJob job : loadJobRepository.findByStatusIn(List.of(LoadJobStatus.PLANNED))) {
+            resend.add(new UnrealNotifier.Outbound("plan.preview",
+                    notifier.previewOf(job, planRepository.findByLoadJobIdOrderByStrategyAsc(job.getId()))));
+        }
         for (Execution e : dispatcher.currentExecutions()) {
             resend.add(new UnrealNotifier.Outbound("execution.assign", notifier.assign(e)));
             e.placements().stream().filter(p -> Integer.valueOf(p.getSeq()).equals(e.getDispatchedSeq())).findFirst()
