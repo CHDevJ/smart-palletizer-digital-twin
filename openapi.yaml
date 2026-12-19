@@ -215,8 +215,8 @@ paths:
         허용 오차와 `OK`·`REMEASURE`·`REJECT` 판정은 비전이 하고, 서버는 다시 판정하지 않고 규격·실측 크기를 모두 저장합니다.
         판정 규칙은 `Vision/docs/judgement-rules.md`(2026-12-17 회의, Jira DT-32). 재측정 횟수도 비전이 셉니다.
 
-        - `OK`인 상자만 도착지 버퍼에 들어갑니다. 버퍼가 `bufferCapacity`(10개)에 닿으면 적재 작업을 자동으로 만들고
-          적재안 계산을 시작합니다.
+        - `OK`인 상자만 도착지 버퍼(`BUFFERED`)에 들어갑니다. 적재 작업은 버퍼 수로 생기지 않고 시작 전 시뮬레이션
+          (`POST /load-jobs`)으로 미리 만듭니다. 확정된 적재안이 실행 중이면 이 상자를 놓을 차례인지 보고 로봇에 보냅니다.
         - `REMEASURE`는 `REMEASURE_WAITING`으로 저장만 하고 버퍼에 넣지 않습니다(대시보드용 기록).
           사유 `QR_UNREADABLE`은 `REMEASURE`로 보낼 수 없습니다(400).
         - `REJECTED`가 된 운송장번호가 다시 오면 새로 저장하지 않고 `REJECTED` 결과를 200으로 돌려줍니다.
@@ -262,11 +262,6 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
           description: "`UNKNOWN_DESTINATION_CODE` 도착지 코드가 테이블에 없음"
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '409':
-          description: "`BUFFER_FULL` 버퍼가 찼는데 이전 적재 작업이 안 끝남"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
