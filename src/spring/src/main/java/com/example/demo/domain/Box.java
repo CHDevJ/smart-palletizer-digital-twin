@@ -1,7 +1,9 @@
 package com.example.demo.domain;
 
 import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -13,12 +15,16 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.BatchSize;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * One vision measurement of a physical box (POST /boxes/measurements).
@@ -88,6 +94,13 @@ public class Box {
     @Column(name = "measured_at")
     private OffsetDateTime measuredAt;
 
+    /** Every vision result in order (1차, 2차, ...); the fields above hold the latest one. */
+    @ElementCollection
+    @CollectionTable(name = "box_measurement", joinColumns = @JoinColumn(name = "box_id"))
+    @OrderColumn(name = "seq")
+    @BatchSize(size = 100) // box lists page up to 100
+    private List<BoxMeasurement> measurements = new ArrayList<>();
+
     /** Registered from QR info before it arrives, so a simulation can plan it. */
     public static Box expected(Shipment shipment) {
         Box box = new Box();
@@ -124,6 +137,7 @@ public class Box {
         this.nominal = nominal;
         this.measured = measured;
         this.measuredAt = measuredAt;
+        measurements.add(new BoxMeasurement(measurementStatus, this.reason, measured, measuredAt));
     }
 
     public String getTrackingNo() {
