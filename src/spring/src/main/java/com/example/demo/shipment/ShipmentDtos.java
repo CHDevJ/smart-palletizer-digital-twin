@@ -35,7 +35,11 @@ public final class ShipmentDtos {
     public record CreateShipmentsRequest(@NotEmpty List<@NotNull @Valid ShipmentCreate> items) {
     }
 
-    public record CreateShipmentsResponse(int created) {
+    /** @param boxes pass their boxIds to POST /load-jobs so a simulation plans only this upload (DT-50) */
+    public record CreateShipmentsResponse(int created, List<CreatedBox> boxes) {
+    }
+
+    public record CreatedBox(Long boxId, String trackingNo, Long destinationId, String destinationCode) {
     }
 
     public record ShipmentView(

@@ -136,14 +136,26 @@ paths:
                 - { trackingNo: "202612150008", destinationCode: "C", nominalCm: { w: 60.0, d: 40.0, h: 30.0 }, weightKg: 8.5, handling: [NO_TIP], contents: "식품" }
       responses:
         '201':
-          description: 등록 건수
+          description: |
+            등록 건수와 만든 상자(요청 순서). DT-50: 시뮬레이션을 이번 등록 상자로만 하려면 도착지별 `boxId`를
+            `POST /load-jobs`의 `boxIds`로 넘깁니다. 빼면 그 도착지에 남은 상자를 모두 가져가서 예전 상자가 섞일 수 있습니다.
           content:
             application/json:
               schema:
                 type: object
-                required: [created]
+                required: [created, boxes]
                 properties:
                   created: { type: integer, example: 2 }
+                  boxes:
+                    type: array
+                    items:
+                      type: object
+                      required: [boxId, trackingNo, destinationId, destinationCode]
+                      properties:
+                        boxId: { type: integer, example: 1015 }
+                        trackingNo: { $ref: '#/components/schemas/TrackingNo' }
+                        destinationId: { type: integer, example: 1 }
+                        destinationCode: { $ref: '#/components/schemas/DestinationCode' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404':
           description: "`UNKNOWN_DESTINATION_CODE` 없는 도착지 코드"

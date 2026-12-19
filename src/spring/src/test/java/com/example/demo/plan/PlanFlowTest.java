@@ -97,6 +97,23 @@ public class PlanFlowTest {
     }
 
     @Test
+    void loadJobPlansOnlyTheBoxesOfOneUpload() throws Exception {
+        when(algorithmClient.plan(any())).thenThrow(new AlgorithmException("MODEL_NOT_READY", "loading"));
+        registerShipments(mvc, "B", "7003", 2); // an earlier upload still waiting on the same destination
+        MvcTestResult upload = registerShipments(mvc, "B", "7004", 3);
+        assertThat(upload).bodyJson().extractingPath("$.boxes.length()").isEqualTo(3);
+        assertThat(upload).bodyJson().extractingPath("$.boxes[0].trackingNo").isEqualTo("700400000001");
+        assertThat(upload).bodyJson().extractingPath("$.boxes[0].destinationCode").isEqualTo("B");
+        List<Integer> boxIds = com.jayway.jsonpath.JsonPath.read(upload.getResponse().getContentAsString(),
+                "$.boxes[*].boxId");
+
+        MvcTestResult job = mvc.post().uri("/api/v1/load-jobs").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"destinationId\":" + destinationId("B") + ",\"boxIds\":" + boxIds + "}").exchange();
+        assertThat(job).hasStatus(HttpStatus.CREATED);
+        assertThat(job).bodyJson().extractingPath("$.boxCount").isEqualTo(3);
+    }
+
+    @Test
     void errorsUseErrorResponseFormat() {
         assertThat(mvc.get().uri("/api/v1/load-jobs/{id}", 999999).exchange())
                 .hasStatus(HttpStatus.NOT_FOUND)

@@ -9,6 +9,8 @@ import com.example.demo.repository.BoxRepository;
 import com.example.demo.repository.DestinationRepository;
 import com.example.demo.repository.ShipmentRepository;
 import com.example.demo.shipment.ShipmentDtos.CreateShipmentsRequest;
+import com.example.demo.shipment.ShipmentDtos.CreateShipmentsResponse;
+import com.example.demo.shipment.ShipmentDtos.CreatedBox;
 import com.example.demo.shipment.ShipmentDtos.ShipmentCreate;
 import com.example.demo.shipment.ShipmentDtos.ShipmentView;
 import lombok.RequiredArgsConstructor;
@@ -17,8 +19,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -31,8 +35,9 @@ public class ShipmentService {
     private final DestinationRepository destinationRepository;
     private final BoxRepository boxRepository;
 
+    /** @return one expected box per item, in request order */
     @Transactional
-    public int create(CreateShipmentsRequest request) {
+    public CreateShipmentsResponse create(CreateShipmentsRequest request) {
         Map<String, Destination> destinations = new HashMap<>();
         Set<String> seen = new HashSet<>();
         for (ShipmentCreate item : request.items()) {
@@ -46,13 +51,16 @@ public class ShipmentService {
             }
             destinations.computeIfAbsent(item.destinationCode(), this::destinationByCode);
         }
+        List<CreatedBox> boxes = new ArrayList<>();
         for (ShipmentCreate item : request.items()) {
             Shipment shipment = shipmentRepository.save(new Shipment(item.trackingNo(),
                     destinations.get(item.destinationCode()), item.nominalCm().scaledFor(item.trackingNo()).toEntity(),
                     item.weightKg(), item.handling(), item.contents()));
-            boxRepository.save(Box.expected(shipment));
+            Box box = boxRepository.save(Box.expected(shipment));
+            boxes.add(new CreatedBox(box.getId(), item.trackingNo(), box.getDestination().getId(),
+                    item.destinationCode()));
         }
-        return request.items().size();
+        return new CreateShipmentsResponse(boxes.size(), boxes);
     }
 
     @Transactional(readOnly = true)
