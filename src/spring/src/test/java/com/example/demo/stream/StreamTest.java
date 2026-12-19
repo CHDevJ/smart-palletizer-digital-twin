@@ -59,6 +59,17 @@ class StreamTest {
                 .andExpect(request().asyncStarted()).andReturn();
         assertThat(events(replay.getResponse().getContentAsString())).extracting(e -> e[1])
                 .containsExactly("plan.generated");
+
+        // the same events are kept for GET /events, filtered by destination, type and text, newest first
+        var s1Events = mvc.get().uri("/api/v1/events?destinationId={d}&type=load-job.created", s1.getId()).exchange();
+        assertThat(s1Events).hasStatusOk();
+        assertThat(s1Events).bodyJson().extractingPath("$.total").isEqualTo(1);
+        assertThat(s1Events).bodyJson().extractingPath("$.items[0].data.loadJobId").isEqualTo((int) jobId);
+        assertThat(s1Events).bodyJson().extractingPath("$.items[0].destinationId").isEqualTo(s1.getId().intValue());
+        assertThat(mvc.get().uri("/api/v1/events?destinationId={d}&q={q}", s1.getId(), "\"STRATEGY\":\"A\"").exchange())
+                .bodyJson().extractingPath("$.items[0].type").isEqualTo("plan.generated");
+        assertThat(mvc.get().uri("/api/v1/events?destinationId={d}&from={f}", s1.getId(), "2999-01-01T00:00:00Z")
+                .exchange()).bodyJson().extractingPath("$.total").isEqualTo(0);
     }
 
     /** [id, event, data] per event, in order. */
