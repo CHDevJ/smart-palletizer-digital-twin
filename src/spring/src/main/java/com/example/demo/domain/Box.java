@@ -94,6 +94,14 @@ public class Box {
     @Column(name = "measured_at")
     private OffsetDateTime measuredAt;
 
+    /**
+     * Only on a QR-unreadable reject: the planned box the operator excluded for it (DT-50).
+     * The two are one physical box, so metrics count only the planned one.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "matched_box_id")
+    private Box matchedBox;
+
     /** Every vision result in order (1차, 2차, ...); the fields above hold the latest one. */
     @ElementCollection
     @CollectionTable(name = "box_measurement", joinColumns = @JoinColumn(name = "box_id"))
@@ -157,6 +165,16 @@ public class Box {
     public void excludeAsUnreadable() {
         this.status = BoxStatus.REJECTED;
         this.reason = RemeasureReason.QR_UNREADABLE;
+    }
+
+    /** A QR-unreadable reject that has no tracking number, destination or matched box yet. */
+    public boolean isUnmatchedUnreadableReject() {
+        return status == BoxStatus.REJECTED && reason == RemeasureReason.QR_UNREADABLE && shipment == null
+                && matchedBox == null;
+    }
+
+    public void matchTo(Box planned) {
+        this.matchedBox = planned;
     }
 
     public void markPlaced() {

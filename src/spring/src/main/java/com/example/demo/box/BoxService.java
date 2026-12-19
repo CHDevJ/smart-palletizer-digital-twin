@@ -160,13 +160,22 @@ public class BoxService {
      * That box becomes REJECTED and its spot is handled like any other reject (re-plan, then finish the pallet).
      */
     @Transactional
-    public BoxView exclude(long boxId) {
+    public BoxView exclude(long boxId, long rejectBoxId) {
         Box box = boxRepository.findById(boxId)
                 .orElseThrow(() -> ApiException.notFound("BOX_NOT_FOUND", "상자를 찾을 수 없습니다.", Map.of("boxId", boxId)));
         if (box.getStatus() != BoxStatus.EXPECTED) {
             throw new ApiException(HttpStatus.CONFLICT, "BOX_NOT_EXPECTED", "아직 들어오지 않은 상자만 배제할 수 있습니다.",
                     Map.of("boxId", boxId, "status", box.getStatus().name()));
         }
+        Box reject = boxRepository.findById(rejectBoxId)
+                .orElseThrow(() -> ApiException.notFound("BOX_NOT_FOUND", "상자를 찾을 수 없습니다.",
+                        Map.of("boxId", rejectBoxId)));
+        if (!reject.isUnmatchedUnreadableReject()) {
+            throw new ApiException(HttpStatus.CONFLICT, "REJECT_NOT_MATCHABLE",
+                    "QR을 못 읽은 불량 중 아직 배제와 연결되지 않은 상자만 고를 수 있습니다.",
+                    Map.of("rejectBoxId", rejectBoxId));
+        }
+        reject.matchTo(box);
         box.excludeAsUnreadable();
         loadingDispatcher.boxUpdated(box);
         webNotifier.boxUpdated(box, boxIntakeService.bufferCount(box.getDestination()));
