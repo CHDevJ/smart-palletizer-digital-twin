@@ -45,6 +45,19 @@ class BoxShipmentApiTest {
                 .replace("999900000002", "999900000004").replace("\"C\"", "\"Z\"")))
                 .hasStatus(HttpStatus.NOT_FOUND)
                 .bodyJson().extractingPath("$.error.code").isEqualTo("UNKNOWN_DESTINATION_CODE");
+        // every bad row comes back at once, and nothing of the upload is saved
+        MvcTestResult bad = post("/api/v1/shipments", """
+                {"items":[
+                  {"trackingNo":"999900000001","destinationCode":"C","nominalCm":{"w":42,"d":28,"h":16}},
+                  {"trackingNo":"999900000005","destinationCode":"C","nominalCm":{"w":42,"d":28,"h":16}},
+                  {"trackingNo":"999900000006","destinationCode":"Z","nominalCm":{"w":0,"d":28,"h":16}}]}""");
+        assertThat(bad).hasStatus(HttpStatus.CONFLICT);
+        assertThat(bad).bodyJson().extractingPath("$.error.code").isEqualTo("DUPLICATE_TRACKING_NO");
+        assertThat(bad).bodyJson().extractingPath("$.error.details.errors.length()").isEqualTo(3);
+        assertThat(bad).bodyJson().extractingPath("$.error.details.errors[1].index").isEqualTo(2);
+        assertThat(bad).bodyJson().extractingPath("$.error.details.errors[1].code").isEqualTo("VALIDATION_ERROR");
+        assertThat(bad).bodyJson().extractingPath("$.error.details.errors[2].code").isEqualTo("UNKNOWN_DESTINATION_CODE");
+        assertThat(mvc.get().uri("/api/v1/shipments/999900000005").exchange()).hasStatus(HttpStatus.NOT_FOUND);
         assertThat(mvc.get().uri("/api/v1/shipments/999900000003").exchange()).hasStatus(HttpStatus.NOT_FOUND);
         MvcTestResult one = mvc.get().uri("/api/v1/shipments/999900000001").exchange();
         assertThat(one).hasStatusOk();
@@ -68,6 +81,13 @@ class BoxShipmentApiTest {
         assertThat(measured).bodyJson().extractingPath("$.buffer.count").isEqualTo(1);
         assertThat(post("/api/v1/boxes/measurements", ok)).hasStatus(HttpStatus.OK)
                 .bodyJson().extractingPath("$.boxId").isEqualTo(boxId);
+        // the REMEASURE (1차) is kept next to the OK (2차); a replay adds nothing
+        MvcTestResult history = mvc.get().uri("/api/v1/boxes/" + boxId).exchange();
+        assertThat(history).bodyJson().extractingPath("$.measurements.length()").isEqualTo(2);
+        assertThat(history).bodyJson().extractingPath("$.measurements[0].status").isEqualTo("REMEASURE");
+        assertThat(history).bodyJson().extractingPath("$.measurements[0].reason").isEqualTo("MEASURE_FAILED");
+        assertThat(history).bodyJson().extractingPath("$.measurements[1].status").isEqualTo("OK");
+        assertThat(history).bodyJson().extractingPath("$.measurements[1].measuredCm.w").isEqualTo(42.1);
 
         // vision decides REJECT (judgement-rules.md): two REMEASUREs with different reasons stay REMEASURE_WAITING,
         // then a REJECT with the tracking number overwrites the same box; later measurements do not revive it

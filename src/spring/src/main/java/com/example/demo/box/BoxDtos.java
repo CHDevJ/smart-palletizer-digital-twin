@@ -34,6 +34,10 @@ public final class BoxDtos {
     public record Buffer(long count, int capacity) {
     }
 
+    /** @param rejectBoxId the QR-unreadable reject this planned box is taken to be */
+    public record ExcludeRequest(@NotNull Long rejectBoxId) {
+    }
+
     public record MeasurementResult(
             Long boxId,
             String trackingNo,
@@ -57,7 +61,9 @@ public final class BoxDtos {
             String contents,
             String meshCode,
             Long loadJobId,
-            OffsetDateTime measuredAt) {
+            OffsetDateTime measuredAt,
+            List<MeasurementView> measurements,
+            Long matchedBoxId) {
 
         public static BoxView of(Box box) {
             var shipment = box.getShipment();
@@ -71,7 +77,15 @@ public final class BoxDtos {
                     shipment == null ? null : shipment.getContents(),
                     box.getMeshCode(),
                     box.getLoadJob() == null ? null : box.getLoadJob().getId(),
-                    box.getMeasuredAt());
+                    box.getMeasuredAt(),
+                    box.getMeasurements().stream().map(m -> new MeasurementView(m.getStatus(), m.getReason(),
+                            SizeCmDto.of(m.getMeasured()), m.getMeasuredAt())).toList(),
+                    box.getMatchedBox() == null ? null : box.getMatchedBox().getId());
         }
+    }
+
+    /** One entry of the measurement history, oldest first (1차, 2차, ...). */
+    public record MeasurementView(MeasurementStatus status, RemeasureReason reason, SizeCmDto measuredCm,
+                                  OffsetDateTime measuredAt) {
     }
 }

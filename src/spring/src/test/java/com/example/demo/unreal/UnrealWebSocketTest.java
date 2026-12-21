@@ -85,9 +85,13 @@ class UnrealWebSocketTest {
         assertThat(preview.at("/data/cells/0/placements/0/palletSeq").asInt()).isEqualTo(1);
         assertThat(preview.at("/msgId").asString()).startsWith("be-");
 
+        sent.clear();
         JsonNode helloAck = receive("hello", "{\"clientId\":\"unreal-sim-01\",\"robots\":[{\"robotId\":\"robot-w1\",\"destinationId\":"
                 + w1.getId() + "}]}");
         assertThat(helloAck.at("/data/ok").asBoolean()).isTrue();
+        // reconnect before confirmation: the preview comes again so Unreal can take the plan pictures (DT-45)
+        assertThat(find(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId)
+                .orElseThrow().at("/data/cells")).hasSize(3);
 
         long executionId = confirm(jobId, preview.at("/data/cells/1/planId").asLong());
         assertThat(find(m -> type(m, "plan.preview.clear") && m.at("/data/loadJobId").asLong() == jobId)).isPresent();
@@ -106,6 +110,7 @@ class UnrealWebSocketTest {
         sent.clear();
         receive("hello", "{\"clientId\":\"unreal-sim-01\",\"robots\":[]}");
         assertThat(find(m -> type(m, "execution.assign") && m.at("/data/executionId").asLong() == executionId)).isPresent();
+        assertThat(find(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId)).isEmpty();
 
         assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId
                 + ",\"robotId\":\"robot-w1\",\"palletId\":\"PLT-1\"}"))).isTrue();
@@ -272,20 +277,40 @@ class UnrealWebSocketTest {
         placeEverything(executionId, 2);
 
         // box 3's QR could not be read: vision stored a reject without a tracking number, so the pallet waits for box 3
-        assertThat(mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON)
+        MvcTestResult unreadable = mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"REJECT\",\"measuredCm\":{\"w\":30,\"d\":20,\"h\":10},\"measuredAt\":\"2026-12-18T10:00:00+09:00\"}")
-                .exchange()).hasStatus(201);
+                .exchange();
+        assertThat(unreadable).hasStatus(201);
+        int rejectId = JsonPath.read(unreadable.getResponse().getContentAsString(), "$.boxId");
         assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isEmpty();
+        String rejectsBefore = metricsBoxes();
 
-        assertThat(mvc.post().uri("/api/v1/boxes/{id}/exclude", b1).exchange()).hasStatus(409)
+        assertThat(exclude(b1, rejectId)).hasStatus(409)
                 .bodyJson().extractingPath("$.error.code").isEqualTo("BOX_NOT_EXPECTED");
-        MvcTestResult excluded = mvc.post().uri("/api/v1/boxes/{id}/exclude", b3).exchange();
+        assertThat(exclude(b3, b2)).hasStatus(409)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("REJECT_NOT_MATCHABLE");
+        MvcTestResult excluded = exclude(b3, rejectId);
         assertThat(excluded).hasStatusOk();
         assertThat(excluded).bodyJson().extractingPath("$.status").isEqualTo("REJECTED");
         assertThat(excluded).bodyJson().extractingPath("$.reason").isEqualTo("QR_UNREADABLE");
+        assertThat(mvc.get().uri("/api/v1/boxes/{id}", rejectId).exchange())
+                .bodyJson().extractingPath("$.matchedBoxId").isEqualTo((int) b3);
         assertThat(find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == executionId)).isPresent();
         assertThat(loadJobRepository.findById(jobId).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
-        assertThat(mvc.post().uri("/api/v1/boxes/{id}/exclude", b3).exchange()).hasStatus(409);
+        assertThat(exclude(b3, rejectId)).hasStatus(409);
+        // one physical box: the reject and the excluded box count once, so the totals do not move
+        assertThat(metricsBoxes()).isEqualTo(rejectsBefore);
+    }
+
+    private MvcTestResult exclude(long boxId, long rejectBoxId) {
+        return mvc.post().uri("/api/v1/boxes/{id}/exclude", boxId).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rejectBoxId\":" + rejectBoxId + "}").exchange();
+    }
+
+    /** measured and rejected totals over all destinations */
+    private String metricsBoxes() throws Exception {
+        String body = mvc.get().uri("/api/v1/metrics").exchange().getResponse().getContentAsString();
+        return JsonPath.read(body, "$.boxes.measured") + "/" + JsonPath.read(body, "$.boxes.rejected");
     }
 
     @Test

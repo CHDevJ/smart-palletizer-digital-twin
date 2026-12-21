@@ -1,6 +1,7 @@
 package com.example.demo.box;
 
 import com.example.demo.box.BoxDtos.BoxView;
+import com.example.demo.box.BoxDtos.ExcludeRequest;
 import com.example.demo.box.BoxDtos.MeasurementCreate;
 import com.example.demo.box.BoxDtos.MeasurementResult;
 import com.example.demo.common.PageResponse;
@@ -51,7 +52,7 @@ public class BoxController {
 
     /** 관제 화면: this planned box is the QR-unreadable reject; exclude it and re-plan around its spot. */
     @PostMapping("/{boxId}/exclude")
-    public BoxView exclude(@PathVariable long boxId) {
-        return boxService.exclude(boxId);
+    public BoxView exclude(@PathVariable long boxId, @Valid @RequestBody ExcludeRequest request) {
+        return boxService.exclude(boxId, request.rejectBoxId());
     }
 }

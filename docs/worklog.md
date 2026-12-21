@@ -129,9 +129,14 @@
   - as-is: 확정 안(신고 크기) 자리에 실측 상자를 놓았을 때 겹침·파레트 이탈·높이 초과 상자 수. to-be: 실측 크기로 같은 모드 재계산(파레트 수·놓은 수·적재율)
   - 아직 안 한 것: 부를 때마다 알고리즘을 다시 부름(저장 안 함). 회전은 계획의 긴 변 방향으로만 맞춤
 - Spring 적재안 파레트 사진 `PUT/GET /plans/{planId}/pallets/{palletSeq}/image` (Jira DT-42, DT-36 요청)
-  - 본문은 PNG 그대로, 20MB 이하, PNG 시그니처 검사. 백엔드 PC 폴더(`PLAN_IMAGES_DIR`, 기본 `storage/plan-images`, git 제외)에 `plan-{planId}-p{palletSeq}.png`. SSE `plan.image`
+  - 본문은 PNG 그대로, 20MB 이하, PNG 시그니처 검사. 백엔드 PC 폴더(`IMAGES_DIR`, 기본 `storage/images`, git 제외)에 `plan-{planId}-p{palletSeq}.png`. SSE `plan.image`
   - 언리얼 WebSocket `pallet.shot`은 `ack`만
   - 아직 안 한 것: 사진은 서버 PC 폴더에만 있어서 서버 PC를 바꾸면 따라가지 않음. 적재안을 다시 계산하면 planId가 바뀌어 옛 사진은 쓰이지 않고 남음
+- Spring 적재 완료 파레트·불량·재측정 상자 사진 (Jira DT-45, 언리얼 언리얼 담당 님 명세)
+  - `PUT/GET /executions/{executionId}/image`, `PUT/GET /boxes/{boxId}/images/{reject|remeasure}`. 실행·상자 상태와 상관없이 받음(사진이 늦게 옴). SSE `execution.image`, `box.image`
+  - PNG 검사·저장을 `PngStore`로 모으고 DT-42와 같은 폴더를 씀. 설정 이름을 `storage.images-dir`(`IMAGES_DIR`, 기본 `storage/images`)로 바꿈
+  - 언리얼이 다시 연결(`hello`)하면 확정을 기다리는(PLANNED) 적재 작업의 `plan.preview`도 다시 보냄. 언리얼이 꺼져 있던 동안 나온 적재안 사진이 끝내 안 오는 것을 막기 위해
+  - 아직 안 정함: QR을 못 읽은 상자를 프론트가 어느 라인에 표시할지 (프론트 담당 님과)
 
 ## 2026-12-21
 - 팔레트 규격 문서 정리 (Jira DT-19)

@@ -30,7 +30,7 @@ public class ShipmentController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public CreateShipmentsResponse create(@Valid @RequestBody CreateShipmentsRequest request) {
-        return new CreateShipmentsResponse(shipmentService.create(request));
+        return shipmentService.create(request);
     }
 
     @GetMapping

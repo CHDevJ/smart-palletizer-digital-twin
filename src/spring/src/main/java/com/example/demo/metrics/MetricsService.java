@@ -68,7 +68,9 @@ public class MetricsService {
     }
 
     private static BoxMetrics boxMetrics(List<Box> boxes) {
-        List<Box> measured = boxes.stream().filter(b -> b.getStatus() != BoxStatus.EXPECTED).toList();
+        // a matched QR-unreadable reject is the same box as the planned one excluded for it
+        List<Box> measured = boxes.stream()
+                .filter(b -> b.getStatus() != BoxStatus.EXPECTED && b.getMatchedBox() == null).toList();
         Map<RemeasureReason, Long> byReason = new EnumMap<>(RemeasureReason.class);
         long rejected = 0;
         for (Box b : measured) {
