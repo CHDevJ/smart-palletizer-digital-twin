@@ -132,3 +132,9 @@
   - 본문은 PNG 그대로, 20MB 이하, PNG 시그니처 검사. 백엔드 PC 폴더(`PLAN_IMAGES_DIR`, 기본 `storage/plan-images`, git 제외)에 `plan-{planId}-p{palletSeq}.png`. SSE `plan.image`
   - 언리얼 WebSocket `pallet.shot`은 `ack`만
   - 아직 안 한 것: 사진은 서버 PC 폴더에만 있어서 서버 PC를 바꾸면 따라가지 않음. 적재안을 다시 계산하면 planId가 바뀌어 옛 사진은 쓰이지 않고 남음
+
+## 2026-12-21
+- 팔레트 규격 문서 정리 (Jira DT-19)
+  - 팔레트 110 × 110 × 150cm(팔레트 포함), 팔레트 자체 높이 15cm 확정 → 적재 높이 135cm. decisions.md #8을 "정해진 것"으로 옮기고, 명세·주석의 "가정", "확정 전" 문구 정리
+  - `README.md`의 "높이 미정" 수정
+  - 알고리즘 측정을 135cm로 다시 잼. 180cm보다 PCT 이득이 작음(PCT가 뽑힌 비율 volume 16 → 4/20). 원인은 아직 모름
