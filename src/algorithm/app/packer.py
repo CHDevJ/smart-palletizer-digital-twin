@@ -21,7 +21,7 @@ from .schemas import BoxIn, FixedBox, Handling, Metrics, Pallet, Placement, Plan
 EPS = 1e-6
 
 # Used when Spring sends max_height null: total height 150 cm including the
-# pallet, minus a 15 cm pallet deck (standard T11, assumed; decisions.md #8).
+# pallet, minus the 15 cm pallet deck (decided 2026-12-21; decisions.md #8).
 DEFAULT_MAX_HEIGHT_CM = 135.0
 
 

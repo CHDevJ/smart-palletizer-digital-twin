@@ -31,7 +31,7 @@ public class PalletType {
     @Column(name = "width_cm", nullable = false, precision = 5, scale = 1)
     private BigDecimal widthCm;
 
-    /** Pallet deck thickness. 15cm assumed (T11), not final. */
+    /** Pallet deck thickness. 15cm (decided 2026-12-21). */
     @Column(name = "deck_height_cm", precision = 5, scale = 1)
     private BigDecimal deckHeightCm;
 

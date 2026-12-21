@@ -118,7 +118,7 @@ components:
       properties:
         length: { type: number, description: x 방향 cm, example: 110.0 }
         width: { type: number, description: y 방향 cm, example: 110.0 }
-        max_height: { type: number, nullable: true, description: "적재 높이 한계 cm(팔레트 제외). null이면 기본값 135cm(전체 150cm − 팔레트 15cm 가정)" }
+        max_height: { type: number, nullable: true, description: "적재 높이 한계 cm(팔레트 제외). null이면 기본값 135cm(전체 150cm − 팔레트 자체 높이 15cm)" }
     BoxIn:
       type: object
       required: [box_id, w, l, h]

@@ -103,7 +103,7 @@ paths:
     get:
       tags: [destinations]
       summary: 팔레트 규격 목록
-      description: 110×110cm, 팔레트 포함 전체 높이 150cm(2026-12-16 결정). 팔레트 자체 높이는 표준 T11 기준 15cm로 가정해 적재 높이 한계는 135cm입니다(확정 전).
+      description: 110×110cm, 팔레트 포함 전체 높이 150cm(2026-12-16 결정). 팔레트 자체 높이 15cm(2026-12-21 확정)를 빼면 적재 높이 한계는 135cm입니다.
       responses:
         '200':
           description: 팔레트 규격 목록
@@ -910,7 +910,7 @@ components:
         name: { type: string, example: 110x110 표준 }
         lengthCm: { type: number, example: 110.0 }
         widthCm: { type: number, example: 110.0 }
-        deckHeightCm: { type: number, nullable: true, description: 팔레트 자체 높이. 표준 T11 기준 15cm 가정(확정 전), example: 15.0 }
+        deckHeightCm: { type: number, nullable: true, description: 팔레트 자체 높이. 15cm(2026-12-21 확정), example: 15.0 }
         maxStackHeightCm: { type: number, nullable: true, description: "적재 높이 한계 = 전체 150cm − deckHeightCm. 알고리즘 서버 max_height로 넘김", example: 135.0 }
 
     # ----- 2. QR 정보·상자 -----
