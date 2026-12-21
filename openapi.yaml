@@ -299,6 +299,39 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Box' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /boxes/{boxId}/images/{kind}:
+    parameters:
+      - $ref: '#/components/parameters/BoxIdPath'
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [reject, remeasure] } }
+    put:
+      tags: [boxes]
+      summary: 불량·재측정 상자 사진 올리기 (언리얼, DT-45)
+      description: |
+        상자가 라인 끝에 닿을 때 찍은 사진(512×512). 재측정 뒤 불량이 되면 두 장 다 있습니다. 상자 상태와 상관없이 받습니다.
+        본문·저장·덮어쓰기는 `PUT /plans/{planId}/pallets/{palletSeq}/image`와 같고, SSE `box.image`로 알립니다. QR을 못 읽은 상자는 `destinationId`가 null입니다.
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              example: { boxId: 8001, destinationId: null, kind: REJECT, url: /api/v1/boxes/8001/images/reject }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    get:
+      tags: [boxes]
+      summary: 불량·재측정 상자 사진 (관제 최근 불량 목록)
+      responses:
+        '200':
+          description: PNG
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
   /boxes/{boxId}/exclude:
     post:
       tags: [boxes]
@@ -467,7 +500,7 @@ paths:
       summary: 적재안 파레트 사진 올리기 (언리얼, DT-42)
       description: |
         언리얼이 `plan.preview`를 받고 적재안마다 파레트별로 찍은 완성 사진(DT-36). 본문은 PNG 파일 그대로(`Content-Type: image/png`), 20MB 이하.
-        다시 올리면 바꿉니다. 백엔드 PC의 폴더(`PLAN_IMAGES_DIR`, 기본 `storage/plan-images`)에 저장하고, SSE `plan.image`로 알립니다.
+        다시 올리면 바꿉니다. 백엔드 PC의 폴더(`IMAGES_DIR`, 기본 `storage/images`)에 저장하고, SSE `plan.image`로 알립니다.
         적재안에 없는 파레트 번호면 400 `PALLET_NOT_IN_PLAN`, PNG가 아니면 400 `INVALID_IMAGE`.
       requestBody:
         required: true
@@ -589,6 +622,38 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ExecutionDetail' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /executions/{executionId}/image:
+    parameters:
+      - { name: executionId, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [executions]
+      summary: 적재 완료 파레트 사진 올리기 (언리얼, DT-45)
+      description: |
+        언리얼이 `pallet.swap.request`를 받자마자 찍은 사진(1440×1080). 실행 상태와 상관없이 받습니다. 하나도 못 놓은 파레트는 찍지 않아 GET이 계속 404입니다.
+        본문·저장·덮어쓰기는 `PUT /plans/{planId}/pallets/{palletSeq}/image`와 같고, SSE `execution.image`로 알립니다.
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              example: { executionId: 17, destinationId: 1, palletId: PLT-20261219-A-01, palletSeq: 1, url: /api/v1/executions/17/image }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    get:
+      tags: [executions]
+      summary: 적재 완료 파레트 사진 (관제 결과 화면)
+      responses:
+        '200':
+          description: PNG
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------- 6. SSE ----------
   /load-jobs/{loadJobId}/comparison:
@@ -703,6 +768,8 @@ paths:
         | `pallet.swapped` | 지게차가 파레트 교체 | `destinationId`, `executionId`, `removedPalletId`, `newPalletId` |
         | `control` | 리셋·일시정지·재개·배속 (`POST /control`) | `GET /control`과 같은 모양 |
         | `plan.image` | 언리얼이 적재안 파레트 사진을 올림 | `loadJobId`, `destinationId`, `planId`, `palletSeq`, `palletCount`, `url` |
+        | `execution.image` | 언리얼이 적재 완료 파레트 사진을 올림 (DT-45) | `executionId`, `destinationId`, `palletId`, `palletSeq`, `url` |
+        | `box.image` | 언리얼이 불량·재측정 상자 사진을 올림 (DT-45) | `boxId`, `destinationId`(QR을 못 읽으면 null), `kind`(`REJECT`, `REMEASURE`), `url` |
       parameters:
         - { name: destinationId, in: query, required: false, description: 빼면 전체, schema: { type: integer } }
         - { name: Last-Event-ID, in: header, required: false, schema: { type: string } }

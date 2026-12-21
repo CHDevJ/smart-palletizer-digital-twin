@@ -85,9 +85,13 @@ class UnrealWebSocketTest {
         assertThat(preview.at("/data/cells/0/placements/0/palletSeq").asInt()).isEqualTo(1);
         assertThat(preview.at("/msgId").asString()).startsWith("be-");
 
+        sent.clear();
         JsonNode helloAck = receive("hello", "{\"clientId\":\"unreal-sim-01\",\"robots\":[{\"robotId\":\"robot-w1\",\"destinationId\":"
                 + w1.getId() + "}]}");
         assertThat(helloAck.at("/data/ok").asBoolean()).isTrue();
+        // reconnect before confirmation: the preview comes again so Unreal can take the plan pictures (DT-45)
+        assertThat(find(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId)
+                .orElseThrow().at("/data/cells")).hasSize(3);
 
         long executionId = confirm(jobId, preview.at("/data/cells/1/planId").asLong());
         assertThat(find(m -> type(m, "plan.preview.clear") && m.at("/data/loadJobId").asLong() == jobId)).isPresent();
@@ -106,6 +110,7 @@ class UnrealWebSocketTest {
         sent.clear();
         receive("hello", "{\"clientId\":\"unreal-sim-01\",\"robots\":[]}");
         assertThat(find(m -> type(m, "execution.assign") && m.at("/data/executionId").asLong() == executionId)).isPresent();
+        assertThat(find(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId)).isEmpty();
 
         assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId
                 + ",\"robotId\":\"robot-w1\",\"palletId\":\"PLT-1\"}"))).isTrue();

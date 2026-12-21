@@ -58,11 +58,15 @@ public class UnrealNotifier {
     }
 
     public void plansReady(LoadJob job, List<Plan> plans) {
+        publish("plan.preview", previewOf(job, plans));
+    }
+
+    PlanPreview previewOf(LoadJob job, List<Plan> plans) {
         List<PreviewCell> cells = plans.stream()
                 .map(p -> new PreviewCell("Cell" + p.getStrategy().name(), p.getId(), p.getStrategy(),
                         p.getPalletCount(), p.getPlacements().stream().map(PlacementDto::of).toList()))
                 .toList();
-        publish("plan.preview", new PlanPreview(job.getId(), job.getDestination().getId(), cells));
+        return new PlanPreview(job.getId(), job.getDestination().getId(), cells);
     }
 
     /** Confirmed: close the comparison view and hand pallet 1 to the robot. */
