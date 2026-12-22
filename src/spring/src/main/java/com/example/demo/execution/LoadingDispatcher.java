@@ -20,7 +20,9 @@ import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.unreal.UnrealNotifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -54,15 +56,23 @@ public class LoadingDispatcher {
     private final UnrealNotifier notifier;
     private final AlgorithmClient algorithmClient;
     private final WebNotifier webNotifier;
+    private final ApplicationEventPublisher events;
 
-    /** A box was measured, rejected or excluded; the pallet it belongs to may move on. */
-    @Transactional
+    /**
+     * A box was measured, rejected or excluded; the pallet it belongs to may move on. That happens in moveOn after
+     * the caller's transaction commits (BoxUpdateListener), so a re-plan does not hold up its response (DT-71).
+     */
     public void boxUpdated(Box box) {
-        if (box.getLoadJob() == null) {
-            return;
+        if (box.getLoadJob() != null) {
+            events.publishEvent(new BoxUpdatedEvent(box.getLoadJob().getId()));
         }
-        loadJobRepository.findWithLockById(box.getLoadJob().getId()); // same lock as Unreal reports
-        current(box.getLoadJob().getId()).ifPresent(this::advance);
+    }
+
+    /** New transaction: it runs right after another one committed, possibly on the same thread. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void moveOn(long loadJobId) {
+        loadJobRepository.findWithLockById(loadJobId); // same lock as Unreal reports
+        current(loadJobId).ifPresent(this::advance);
     }
 
     /** The pallet being loaded: the first one that is not finished. */
