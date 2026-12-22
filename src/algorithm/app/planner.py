@@ -1,13 +1,14 @@
 """Pick one layout per mode from the pool of heuristic and PCT layouts.
 
 Every mode first drops layouts that break the FRAGILE rule (heuristic
-layouts never do, so one always remains), then prefers layouts that place
-more boxes, then ranks by its own score (temporary weights,
-docs/decisions.md #17).
+layouts never do, so one always remains), then ranks by its own score
+(temporary weights, docs/decisions.md #17). The number of boxes placed is
+not compared: Spring sends what does not fit to the next pallet, and ranking
+by it made one layout best for every mode (DT-73).
 
 The modes share one pool, so the same layout is often best for several
 modes and the user would see identical plans. To avoid that, each mode may
-take a slightly worse layout (same box count and FRAGILE result, mode score
+take a slightly worse layout (same FRAGILE result, mode score
 at most DISTINCT_TOLERANCE below its best) when that makes the plans
 differ (docs/decisions.md #20).
 """
@@ -21,13 +22,16 @@ from .packer import Layout, fragile_violations, heuristic_layout, metrics, to_pl
 from .pct_planner import PctPlanner
 from .schemas import BoxIn, FixedBox, Metrics, Pallet, Plan, PlanMode
 
+# C's fill weight: at 0.2 it emptied first pallets for a little stability and used 1-2 more pallets (DT-73).
+STABLE_FILL_WEIGHT = 0.5
+
 MODE_SCORE: Dict[PlanMode, Callable[[Metrics], float]] = {
     # A: fill rate, lower stack breaks ties.
     PlanMode.volume: lambda m: m.fill - 0.001 * m.height,
     # B: fill and stability together.
     PlanMode.balanced: lambda m: m.fill + 0.5 * m.support_min - 0.5 * m.com_offset,
     # C: stability first, fill a little.
-    PlanMode.stable: lambda m: m.support_min - m.com_offset + 0.2 * m.fill,
+    PlanMode.stable: lambda m: m.support_min - m.com_offset + STABLE_FILL_WEIGHT * m.fill,
 }
 
 # How much mode score a mode may give up to differ from the other plans.
@@ -42,7 +46,7 @@ def distinct_tolerance() -> float:
 
 def _rank(layout: Layout, pallet: Pallet, mode: PlanMode) -> tuple:
     m = metrics(layout.placed, pallet)
-    return (-fragile_violations(layout.placed), len(layout.placed), round(MODE_SCORE[mode](m), 6))
+    return -fragile_violations(layout.placed), round(MODE_SCORE[mode](m), 6)
 
 
 def _signature(layout: Layout) -> tuple:
@@ -68,8 +72,8 @@ def choose(pool: Sequence[Layout], pallet: Pallet, modes: Sequence[PlanMode],
     for mode in modes:
         ranked = sorted(((_rank(lay, pallet, mode), i) for i, lay in enumerate(pool)), reverse=True)
         best = ranked[0][0]
-        near = [(best[2] - r[2], i) for r, i in ranked
-                if r[:2] == best[:2] and r[2] >= best[2] - tol - 1e-9]
+        near = [(best[1] - r[1], i) for r, i in ranked
+                if r[0] == best[0] and r[1] >= best[1] - tol - 1e-9]
         options[mode] = near[:DISTINCT_CANDIDATES]
 
     # Most distinct layouts first, then the smallest total score loss.
