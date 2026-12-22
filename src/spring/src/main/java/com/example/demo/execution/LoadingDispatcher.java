@@ -97,8 +97,8 @@ public class LoadingDispatcher {
         Optional<Placement> next = placements.stream()
                 .filter(p -> !reported.contains(p.getSeq()))
                 .filter(p -> p.getBox().getStatus() == BoxStatus.BUFFERED)
-                .filter(p -> supporters(p, placements).stream().filter(s -> !isOut(s))
-                        .allMatch(s -> s.getBox().getStatus() == BoxStatus.PLACED))
+                .filter(p -> beneath(p, placements).stream()
+                        .allMatch(q -> q.getBox().getStatus() == BoxStatus.PLACED))
                 .min(Comparator.comparingInt(Placement::getSeq));
         if (next.isPresent()) {
             e.dispatched(next.get().getSeq());
@@ -215,8 +215,11 @@ public class LoadingDispatcher {
      */
     private Set<Placement> applyMeasuredSizes(List<Placement> placements, Set<Integer> reported) {
         Map<Placement, List<Placement>> restsOn = new HashMap<>();
-        placements.stream().filter(p -> !reported.contains(p.getSeq()))
-                .forEach(p -> restsOn.put(p, supporters(p, placements)));
+        Map<Placement, List<Placement>> under = new HashMap<>(); // also those it does not touch but could sink into
+        placements.stream().filter(p -> !reported.contains(p.getSeq())).forEach(p -> {
+            restsOn.put(p, supporters(p, placements));
+            under.put(p, beneath(p, placements));
+        });
         Set<Placement> resized = new HashSet<>();
         boolean changed = false;
         for (Placement p : restsOn.keySet()) {
@@ -233,15 +236,16 @@ public class LoadingDispatcher {
         }
         if (changed) { // lowest first, so a box rests on the new tops under it
             for (Placement p : restsOn.keySet().stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
-                List<BigDecimal> tops = restsOn.get(p).stream()
-                        .map(s -> s.getPosition().getZ().add(s.getSize().getZ())).sorted().toList();
+                List<BigDecimal> tops = restsOn.get(p).stream().map(LoadingDispatcher::top).sorted().toList();
                 if (tops.isEmpty() || resized.contains(p)) {
                     continue;
                 }
-                if (tops.get(tops.size() - 1).subtract(tops.get(0)).compareTo(TOUCH_CM) >= 0) {
-                    resized.add(p); // its supports no longer share one height: it would rest on only some of them
+                BigDecimal highest = under.get(p).stream().map(LoadingDispatcher::top)
+                        .reduce(tops.get(tops.size() - 1), BigDecimal::max);
+                if (highest.subtract(tops.get(0)).compareTo(TOUCH_CM) >= 0) {
+                    resized.add(p); // the boxes under it no longer share one height: it would rest on only some of them
                 } else {
-                    p.resize(p.getSize(), tops.get(tops.size() - 1));
+                    p.resize(p.getSize(), highest);
                 }
             }
         }
@@ -270,6 +274,10 @@ public class LoadingDispatcher {
     private static BigDecimal maxDiff(Vec3Cm a, Vec3Cm b) {
         return a.getX().subtract(b.getX()).abs().max(a.getY().subtract(b.getY()).abs())
                 .max(a.getZ().subtract(b.getZ()).abs());
+    }
+
+    private static BigDecimal top(Placement p) {
+        return p.getPosition().getZ().add(p.getSize().getZ());
     }
 
     /** Not coming onto the pallet any more. */
@@ -338,9 +346,15 @@ public class LoadingDispatcher {
         }
         return samePallet.stream()
                 .filter(q -> q != p)
-                .filter(q -> q.getPosition().getZ().add(q.getSize().getZ()).subtract(bottom).abs().compareTo(TOUCH_CM) < 0)
+                .filter(q -> top(q).subtract(bottom).abs().compareTo(TOUCH_CM) < 0)
                 .filter(q -> overlaps(q, p))
                 .toList();
+    }
+
+    /** Boxes still on the pallet that p lies or hangs over. They go first: once p is there they cannot get in under it. */
+    private static List<Placement> beneath(Placement p, List<Placement> samePallet) {
+        return samePallet.stream().filter(q -> q != p && !isOut(q) && overlaps(q, p))
+                .filter(q -> q.getPosition().getZ().compareTo(p.getPosition().getZ()) < 0).toList();
     }
 
     /** Footprints overlap with positive area. Position is the bottom center, size is after rotation. */
