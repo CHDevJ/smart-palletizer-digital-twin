@@ -26,7 +26,7 @@ Python 3.10, PyTorch 2.14(CPU)에서 확인했습니다. 서버가 뜨면 PCT �
 | `ALGO_PLANNER` | `pct` | `heuristic`이면 PCT를 아예 불러오지 않음 (torch 없는 PC용) |
 | `BOX_GAP_CM` | `1` | 옆 상자와 띄울 수평 간격(cm). 0이면 딱 붙임 (decisions.md #14) |
 | `PLAN_DISTINCT_TOLERANCE` | `0.05` | 세 안을 서로 다르게 만들려고 각 모드가 포기할 수 있는 점수. 0이면 손해 없는 경우만 다르게 (decisions.md #20) |
-| `PCT_ORDERS` | `32` | 적재 작업 하나에서 시험할 상자 순서 개수. 늘리면 느려지고 조금 좋아짐 |
+| `PCT_ORDERS` | `32` | 적재 작업 하나에서 시험할 상자 순서 개수. 늘리면 느려지고 조금 좋아짐. 12-22 상자 300개(도착지 4곳 × 70~81개, A안 기준) 비교: 8은 도착지당 2~7초지만 적재율이 최대 9%p 낮고, 16은 5~15초에 최대 2%p 낮고, 32는 6~29초. 파레트 수는 모두 같음 (DT-70) |
 | `PCT_MODEL_PATH` | `third_party/RoboBPP/test/model/pct/PCT-occupancy.pt` | 모델 파일 |
 | `PCT_SPACE_DIR` | `third_party/RoboBPP/code/learning_based/PCT/pct_envs/PctDiscrete0` | PCT 공간 계산 코드 |
 
