@@ -94,12 +94,14 @@ def test_choose_takes_free_difference_on_ties():
     assert got[PlanMode.stable] is a and got[PlanMode.volume] is b
 
 
-def test_choose_never_trades_placed_boxes_for_difference():
-    full = _layout("full", [(0, 0), (55, 0)])
-    partial = _layout("partial", [(0, 0)])
+def test_choose_ranks_by_mode_score_not_by_boxes_placed():
+    # The rest goes to the next pallet (Spring), so a mode may place fewer boxes for its own score (DT-73).
+    full = _layout("full", [(0, 0), (55, 0)])       # more fill, weight off-center
+    partial = _layout("partial", [(30, 30)])        # one box, centered
     partial.unplaced = [1]
-    got = choose([full, partial], PALLET, list(PlanMode), tolerance=10.0)
-    assert all(lay is full for lay in got.values())
+    got = choose([full, partial], PALLET, list(PlanMode), tolerance=0.0)
+    assert got[PlanMode.volume] is full and got[PlanMode.balanced] is full
+    assert got[PlanMode.stable] is partial
 
 
 def test_choose_ignores_duplicate_layouts():
