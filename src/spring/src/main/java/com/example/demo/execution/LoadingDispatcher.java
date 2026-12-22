@@ -15,6 +15,7 @@ import com.example.demo.domain.LoadJobStatus;
 import com.example.demo.domain.PalletType;
 import com.example.demo.domain.Placement;
 import com.example.demo.domain.StepResult;
+import com.example.demo.domain.Vec3Cm;
 import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.unreal.UnrealNotifier;
@@ -48,6 +49,8 @@ public class LoadingDispatcher {
     private static final BigDecimal TOUCH_CM = new BigDecimal("0.05");
     /** Below this share of its footprint on boxes that are still there, a box is re-planned (algorithm's lowest limit). */
     private static final double MIN_SUPPORT = 0.6;
+    /** Beyond this difference on any side a measured box no longer fits its spot (vision's SIZE_LIMIT_CM). */
+    private static final BigDecimal REPLAN_OVER_CM = BigDecimal.ONE;
 
     private final ExecutionRepository executionRepository;
     private final LoadJobRepository loadJobRepository;
@@ -103,6 +106,7 @@ public class LoadingDispatcher {
     private void handleHoles(Execution e) {
         Set<Integer> reported = reportedSeqs(e);
         List<Placement> placements = e.placements();
+        Set<Placement> resized = applyMeasuredSizes(placements, reported);
         Set<Placement> out = new HashSet<>();
         List<Placement> stranded = new ArrayList<>();
         for (Placement p : placements.stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
@@ -111,6 +115,8 @@ public class LoadingDispatcher {
                 if (!reported.contains(p.getSeq())) {
                     skip(e, p, "BOX_" + p.getBox().getStatus().name());
                 }
+            } else if (resized.contains(p)) {
+                stranded.add(p);
             } else if (!reported.contains(p.getSeq()) && p.getPosition().getZ().signum() > 0
                     && supportRatio(p, supporters(p, placements).stream()
                     .filter(s -> !out.contains(s) && !stranded.contains(s)).toList()) < MIN_SUPPORT) {
@@ -142,6 +148,71 @@ public class LoadingDispatcher {
                 PlanMapper.moveTo(p, spot);
             }
         }
+    }
+
+    /**
+     * Boxes measured OK go on with their measured size, not the QR size the plan was made with (DT-64).
+     * Up to REPLAN_OVER_CM off on every side a box keeps its spot (the 1 cm box gap takes it) and the boxes
+     * resting on it move up or down with its height. Further off, it is returned to be re-planned.
+     * shortcut: a box pushed up may end above the pallet's height limit by the sum of the differences under it.
+     */
+    private Set<Placement> applyMeasuredSizes(List<Placement> placements, Set<Integer> reported) {
+        Map<Placement, List<Placement>> restsOn = new HashMap<>();
+        placements.stream().filter(p -> !reported.contains(p.getSeq()))
+                .forEach(p -> restsOn.put(p, supporters(p, placements)));
+        Set<Placement> resized = new HashSet<>();
+        boolean changed = false;
+        for (Placement p : restsOn.keySet()) {
+            Vec3Cm measured = measuredSize(p);
+            if (measured == null || sameSize(measured, p.getSize())) {
+                continue;
+            }
+            if (maxDiff(measured, p.getSize()).compareTo(REPLAN_OVER_CM) > 0) {
+                resized.add(p);
+            } else {
+                p.resize(measured, p.getPosition().getZ());
+                changed = true;
+            }
+        }
+        if (changed) { // lowest first, so a box rests on the new tops under it
+            for (Placement p : restsOn.keySet().stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
+                List<BigDecimal> tops = restsOn.get(p).stream()
+                        .map(s -> s.getPosition().getZ().add(s.getSize().getZ())).sorted().toList();
+                if (tops.isEmpty() || resized.contains(p)) {
+                    continue;
+                }
+                if (tops.get(tops.size() - 1).subtract(tops.get(0)).compareTo(TOUCH_CM) >= 0) {
+                    resized.add(p); // its supports no longer share one height: it would rest on only some of them
+                } else {
+                    p.resize(p.getSize(), tops.get(tops.size() - 1));
+                }
+            }
+        }
+        return resized;
+    }
+
+    /**
+     * Measured size along the placement's x/y/z, long side along the planned long side (vision reports the long
+     * side first, QR info need not); null until measured OK.
+     */
+    private static Vec3Cm measuredSize(Placement p) {
+        Box box = p.getBox();
+        if (box.getStatus() != BoxStatus.BUFFERED || box.getMeasured() == null) {
+            return null;
+        }
+        var m = box.getMeasured();
+        BigDecimal longSide = m.getW().max(m.getD()), shortSide = m.getW().min(m.getD());
+        return p.getSize().getX().compareTo(p.getSize().getY()) >= 0
+                ? new Vec3Cm(longSide, shortSide, m.getH()) : new Vec3Cm(shortSide, longSide, m.getH());
+    }
+
+    private static boolean sameSize(Vec3Cm a, Vec3Cm b) {
+        return maxDiff(a, b).signum() == 0;
+    }
+
+    private static BigDecimal maxDiff(Vec3Cm a, Vec3Cm b) {
+        return a.getX().subtract(b.getX()).abs().max(a.getY().subtract(b.getY()).abs())
+                .max(a.getZ().subtract(b.getZ()).abs());
     }
 
     /** Not coming onto the pallet any more. */

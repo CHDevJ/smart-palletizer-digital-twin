@@ -25,6 +25,7 @@
 - 언리얼은 `step.assign`을 받은 상자만 집는다. 오는 순서대로 쌓지 않는다. 위 상자는 아래 상자가 놓일 때까지 서버가 보내지 않는다
 - 파레트를 끝내는 것은 서버다. 마지막 `step.result`(또는 불량 처리)로 모든 상자가 끝나면 서버가 실행을 `COMPLETED`로 바꾸고 `pallet.swap.request`를 보낸다
 - 불량(`REJECTED`)이나 로봇 실패(`FAILED`)로 빠진 상자 위의 상자는 서버가 남은 자리로 다시 계산한다. 옮겨진 상자는 `step.assign`에 새 좌표가 들어 있으므로, 언리얼은 `execution.assign`의 좌표 대신 **`step.assign`의 좌표를 쓴다**. 자리를 못 찾으면 그 상자는 `SKIPPED`(`NO_SUPPORT`)로 기록되고 지시가 가지 않는다
+- 측정 `OK`가 난 상자는 실측 크기로 간다(DT-64). 1.0cm 이하로 다르면 같은 자리에 `step.assign`의 `sizeCm`만 실측값이고, 그 위 상자의 `positionCm.z`는 실측 높이에 맞춰진다. 1.0cm 넘게 다르면 위와 같이 다시 계산한다
 
 ## 구현 상태 (2026-12-18, Jira DT-31·DT-34)
 - 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel`, `step.assign`, `pallet.swap.request`, `control` 보내기. `hello`, `execution.started`, `step.result`, `execution.completed`, `pallet.swapped` 처리. 받은 메시지마다 `ack`

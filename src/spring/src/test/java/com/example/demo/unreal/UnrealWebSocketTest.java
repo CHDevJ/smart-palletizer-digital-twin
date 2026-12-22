@@ -233,6 +233,111 @@ class UnrealWebSocketTest {
     }
 
     @Test
+    void measuredSizeWithinToleranceKeepsTheSpotAndLiftsTheBoxOnTop() throws Exception {
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId();
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
+                    List.of(new AlgorithmDtos.Placement(1, b1, 0, 0, 0, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(2, b2, 0, 0, 10, 30, 20, 10, 0)),
+                    List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList());
+        }).when(algorithmClient).plan(any());
+        long jobId = plannedJob("WA", "7231", 2);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        long b1 = preview.at("/data/cells/0/placements/0/boxId").asLong();
+        long b2 = preview.at("/data/cells/0/placements/1/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        // 0.4 cm wider and 0.6 cm taller than the QR size: same spot, measured size
+        assertThat(measure(b1, "OK", "null", "{\"w\":30.4,\"d\":20,\"h\":10.6}")).hasStatus(201);
+        JsonNode first = lastStepAssign(executionId);
+        assertThat(first.at("/data/boxId").asLong()).isEqualTo(b1);
+        assertThat(first.at("/data/sizeCm/x").asDouble()).isEqualTo(30.4);
+        assertThat(first.at("/data/sizeCm/z").asDouble()).isEqualTo(10.6);
+        assertThat(first.at("/data/positionCm/x").asDouble()).isEqualTo(15.0);
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+
+        // the box on top rests on the measured height, not the planned 10 cm
+        measureOk(b2);
+        JsonNode top = lastStepAssign(executionId);
+        assertThat(top.at("/data/boxId").asLong()).isEqualTo(b2);
+        assertThat(top.at("/data/positionCm/z").asDouble()).isEqualTo(10.6);
+        assertThat(top.at("/data/sizeCm/x").asDouble()).isEqualTo(30.2);
+    }
+
+    @Test
+    void measuredSizeBeyondToleranceIsReplanned() throws Exception {
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            AlgorithmDtos.BoxIn first = r.boxes().get(0);
+            if (!r.fixed().isEmpty()) { // re-plan with the measured size, next to the box that stays
+                return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
+                        List.of(new AlgorithmDtos.Placement(1, first.boxId(), 0, 30, 0,
+                                first.w().doubleValue(), first.l().doubleValue(), first.h().doubleValue(), 0)),
+                        List.of(), new AlgorithmDtos.Metrics(0.3, 10.0, 1.0, 0.1, 80), false)));
+            }
+            List<AlgorithmDtos.Placement> row = new java.util.ArrayList<>(); // simulation and to-be: a row of boxes
+            for (AlgorithmDtos.BoxIn b : r.boxes()) {
+                row.add(new AlgorithmDtos.Placement(row.size() + 1, b.boxId(), 31 * row.size(), 0, 0,
+                        b.w().doubleValue(), b.l().doubleValue(), b.h().doubleValue(), 0));
+            }
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
+                    row, List.of(), new AlgorithmDtos.Metrics(0.3, 10.0, 1.0, 0.1, 80), false)).toList());
+        }).when(algorithmClient).plan(any());
+        long jobId = plannedJob("WB", "7232", 2);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        long b1 = preview.at("/data/cells/0/placements/0/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        // QR said 30 cm, measured twice at 33 cm (vision sends OK with the measured size)
+        assertThat(measure(b1, "OK", "null", "{\"w\":33,\"d\":20,\"h\":10}")).hasStatus(201);
+        JsonNode moved = lastStepAssign(executionId);
+        assertThat(moved.at("/data/boxId").asLong()).isEqualTo(b1);
+        assertThat(moved.at("/data/sizeCm/x").asDouble()).isEqualTo(33.0);
+        assertThat(moved.at("/data/positionCm/y").asDouble()).isEqualTo(40.0);
+
+        // as-is still puts the measured box on the spot planned from the QR size: 1.5 cm off the pallet edge
+        MvcTestResult comparison = mvc.get().uri("/api/v1/load-jobs/{id}/comparison", jobId).exchange();
+        assertThat(comparison).hasStatusOk();
+        assertThat(comparison).bodyJson().extractingPath("$.asIs.problemBoxIds").asArray().containsExactly((int) b1);
+    }
+
+    @Test
+    void boxOnSupportsMeasuredAtDifferentHeightsIsReplanned() throws Exception {
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            if (!r.fixed().isEmpty()) { // re-plan: the top box goes onto box 1 alone, at its measured height
+                return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
+                        List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 0, 0, 10.6, 30, 20, 10, 0)),
+                        List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)));
+            }
+            long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId(), b3 = r.boxes().get(2).boxId();
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
+                    List.of(new AlgorithmDtos.Placement(1, b1, 0, 0, 0, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(2, b2, 31, 0, 0, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(3, b3, 15, 0, 10, 30, 20, 10, 0)), // across boxes 1 and 2
+                    List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList());
+        }).when(algorithmClient).plan(any());
+        long jobId = plannedJob("WC", "7233", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        long b1 = preview.at("/data/cells/0/placements/0/boxId").asLong();
+        long b3 = preview.at("/data/cells/0/placements/2/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        // box 1 is 0.6 cm taller than planned, box 2 has not come: box 3 would rest on box 1 only
+        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":10.6}")).hasStatus(201);
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+        measureOk(b3);
+        JsonNode top = lastStepAssign(executionId);
+        assertThat(top.at("/data/boxId").asLong()).isEqualTo(b3);
+        assertThat(top.at("/data/positionCm/x").asDouble()).isEqualTo(15.0); // re-planned onto box 1
+        assertThat(top.at("/data/positionCm/z").asDouble()).isEqualTo(10.6);
+    }
+
+    @Test
     void nextPalletIsAssignedAfterTheSwap() throws Exception {
         long jobId = plannedJob("W4", "7204", 12); // the fake algorithm takes 10 per pallet
         JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
@@ -475,13 +580,17 @@ class UnrealWebSocketTest {
 
     /** Vision sends a measurement for a registered box, with its QR info. */
     private MvcTestResult measure(long boxId, String status, String reason) throws Exception {
+        return measure(boxId, status, reason, "{\"w\":30.2,\"d\":20,\"h\":10}");
+    }
+
+    private MvcTestResult measure(long boxId, String status, String reason, String measuredCm) throws Exception {
         String view = mvc.get().uri("/api/v1/boxes/{id}", boxId).exchange().getResponse().getContentAsString();
         String trackingNo = JsonPath.read(view, "$.trackingNo");
         String code = JsonPath.read(view, "$.destinationCode");
         return mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON).content("""
                 {"trackingNo":"%s","destinationCode":"%s","nominalCm":{"w":30,"d":20,"h":10},
-                 "measuredCm":{"w":30.2,"d":20,"h":10},"status":"%s","reason":%s,"measuredAt":"2026-12-18T10:00:00+09:00"}"""
-                .formatted(trackingNo, code, status, reason)).exchange();
+                 "measuredCm":%s,"status":"%s","reason":%s,"measuredAt":"2026-12-18T10:00:00+09:00"}"""
+                .formatted(trackingNo, code, measuredCm, status, reason)).exchange();
     }
 
     private void measureOk(long boxId) throws Exception {
