@@ -398,6 +398,109 @@ class UnrealWebSocketTest {
         assertThat(assignsOf(queued)).isEqualTo(2);
     }
 
+    /**
+     * Pallet 1 takes box 1 with box 2 on it, pallet 2 box 3. Box 1 is rejected and box 2 fits neither pallet 1
+     * nor (when nextHasRoom is false) pallet 2: it must be loaded on a later pallet instead of being skipped.
+     */
+    private long[] confirmJobWithFullPallet(String code, String prefix, boolean nextHasRoom) throws Exception {
+        java.util.concurrent.atomic.AtomicInteger replans = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            var metrics = new AlgorithmDtos.Metrics(0.3, 10.0, 1.0, 0.1, 80);
+            List<Long> ids = r.boxes().stream().map(AlgorithmDtos.BoxIn::boxId).toList();
+            if (ids.size() == 3) {
+                return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(
+                        mode, List.of(new AlgorithmDtos.Placement(1, ids.get(0), 0, 0, 0, 30, 20, 10, 0),
+                        new AlgorithmDtos.Placement(2, ids.get(1), 0, 0, 10, 30, 20, 10, 0)),
+                        List.of(ids.get(2)), metrics, true)).toList());
+            }
+            boolean pallet1 = r.fixed().isEmpty() && replans.get() == 0 && confirmedJobs.contains(r.loadJobId());
+            boolean pallet2 = !r.fixed().isEmpty();
+            if (confirmedJobs.contains(r.loadJobId())) {
+                replans.incrementAndGet();
+            }
+            if (pallet1 || pallet2 && !nextHasRoom) {
+                throw new com.example.demo.algorithm.AlgorithmException("PLAN_INFEASIBLE", "no room");
+            }
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
+                    List.of(new AlgorithmDtos.Placement(1, ids.get(0), pallet2 ? 40 : 0, 0, 0, 30, 20, 10, 0)),
+                    List.of(), metrics, false)));
+        }).when(algorithmClient).plan(any());
+        long jobId = plannedJob(code, prefix, 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode p = preview.at("/data/cells/0/placements");
+        confirmedJobs.add(jobId);
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        return new long[]{jobId, executionId, p.get(0).at("/boxId").asLong(), p.get(1).at("/boxId").asLong(),
+                p.get(2).at("/boxId").asLong()};
+    }
+
+    private final java.util.Set<Long> confirmedJobs = new java.util.HashSet<>();
+
+    private JsonNode swapAndStartNext(long executionId, long jobId, int palletSeq) throws Exception {
+        assertThat(ok(receive("pallet.swapped", "{\"executionId\":" + executionId + "}"))).isTrue();
+        JsonNode next = find(m -> type(m, "execution.assign") && m.at("/data/loadJobId").asLong() == jobId
+                && m.at("/data/palletSeq").asInt() == palletSeq).orElseThrow();
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + next.at("/data/executionId").asLong() + "}"))).isTrue();
+        return next;
+    }
+
+    @Test
+    void boxWithoutASpotGoesToTheNextPallet() throws Exception {
+        long[] j = confirmJobWithFullPallet("WD", "7241", true);
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + j[1] + "}"))).isTrue();
+        measureOk(j[3]);
+        assertThat(measure(j[2], "REJECT", "\"SIZE_MISMATCH\"")).hasStatus(201);
+        assertThat(boxRepository.findById(j[3]).orElseThrow().getStatus()).isEqualTo(BoxStatus.BUFFERED); // not FAILED
+
+        JsonNode next = swapAndStartNext(j[1], j[0], 2);
+        assertThat(next.at("/data/palletCount").asInt()).isEqualTo(2);
+        assertThat(next.at("/data/placements")).hasSize(2);
+        long second = next.at("/data/executionId").asLong();
+        JsonNode carried = lastStepAssign(second);
+        assertThat(carried.at("/data/boxId").asLong()).isEqualTo(j[3]);
+        assertThat(carried.at("/data/positionCm/x").asDouble()).isEqualTo(55.0);
+        measureOk(j[4]);
+        placeEverything(second, 2);
+        assertThat(loadJobRepository.findById(j[0]).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
+    }
+
+    @Test
+    void boxThatFitsNoLaterPalletGetsANewOneBeforeTheNextJob() throws Exception {
+        destinationRepository.save(new Destination("WE", "test WE", 6,
+                destinationRepository.findByCode("A").orElseThrow().getPalletType()));
+        long[] j = confirmJobWithFullPallet("WE", "7242", false);
+        // the line's next job is already confirmed and has taken PLT-...-WE-03 and -04
+        long queued = plannedJob("WE", "7243", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == queued);
+        long queuedExecution = confirm(queued, preview.at("/data/cells/0/planId").asLong());
+
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + j[1] + "}"))).isTrue();
+        measureOk(j[3]);
+        assertThat(measure(j[2], "REJECT", "\"SIZE_MISMATCH\"")).hasStatus(201);
+        JsonNode second = swapAndStartNext(j[1], j[0], 2);
+        assertThat(second.at("/data/palletCount").asInt()).isEqualTo(3);
+        long secondId = second.at("/data/executionId").asLong();
+        measureOk(j[4]);
+        placeEverything(secondId, 1);
+        JsonNode swap = find(m -> type(m, "pallet.swap.request") && m.at("/data/executionId").asLong() == secondId).orElseThrow();
+        assertThat(swap.at("/data/nextPalletId").asString()).endsWith("-WE-05");
+        assertThat(loadJobRepository.findById(j[0]).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.EXECUTING);
+
+        // reconnect: the added pallet comes before the queued job
+        long before = assignsOf(queuedExecution);
+        receive("hello", "{\"clientId\":\"unreal-sim-01\",\"robots\":[]}");
+        assertThat(assignsOf(queuedExecution)).isEqualTo(before);
+        long third = swapAndStartNext(secondId, j[0], 3).at("/data/executionId").asLong();
+        assertThat(lastStepAssign(third).at("/data/boxId").asLong()).isEqualTo(j[3]);
+        placeEverything(third, 1);
+        assertThat(loadJobRepository.findById(j[0]).orElseThrow().getStatus()).isEqualTo(LoadJobStatus.COMPLETED);
+
+        // as-is stays the plan as it was made: two pallets
+        assertThat(mvc.get().uri("/api/v1/load-jobs/{id}/comparison", j[0]).exchange())
+                .bodyJson().extractingPath("$.asIs.palletCount").isEqualTo(2);
+    }
+
     private long assignsOf(long executionId) {
         return sent.stream().filter(m -> type(m, "execution.assign") && m.at("/data/executionId").asLong() == executionId)
                 .count();

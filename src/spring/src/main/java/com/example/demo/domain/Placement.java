@@ -76,6 +76,10 @@ public class Placement {
     @AttributeOverride(name = "z", column = @Column(name = "planned_pos_z", precision = 5, scale = 1))
     private Vec3Cm plannedPosition;
 
+    /** Pallet the plan put the box on, before it was carried over (DT-75). Null on rows saved before 12-22 until carried over. */
+    @Column(name = "planned_pallet_seq")
+    private Integer plannedPalletSeq;
+
     /** 0 or 90. */
     @Column(name = "yaw_deg", nullable = false)
     private int yawDeg;
@@ -88,6 +92,7 @@ public class Placement {
         }
         this.seq = seq;
         this.palletSeq = palletSeq;
+        this.plannedPalletSeq = palletSeq;
         this.box = box;
         this.size = size;
         this.position = position;
@@ -103,6 +108,16 @@ public class Placement {
 
     public Vec3Cm plannedPosition() {
         return plannedPosition == null ? position : plannedPosition;
+    }
+
+    public int plannedPalletSeq() {
+        return plannedPalletSeq == null ? palletSeq : plannedPalletSeq;
+    }
+
+    /** No room left on its pallet while loading: the box goes on a later one (DT-75). It keeps its seq. */
+    public void carryTo(int palletSeq) {
+        this.plannedPalletSeq = plannedPalletSeq(); // older rows have none yet
+        this.palletSeq = palletSeq;
     }
 
     /** The box was measured a little off its planned size, or a box under it was (DT-64): same spot, same layer. */

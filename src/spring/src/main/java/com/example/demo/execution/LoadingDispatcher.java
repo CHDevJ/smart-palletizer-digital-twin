@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -110,8 +111,10 @@ public class LoadingDispatcher {
     /**
      * A rejected or failed box leaves a hole, and boxes planned on top of it lose their support.
      * Those are re-planned around every box that keeps its spot (placed, or planned and still coming),
-     * in the plan's mode. What the algorithm cannot fit is recorded as SKIPPED (not loaded).
-     * shortcut: the algorithm is called inside the transaction that holds the load job lock (about a second).
+     * in the plan's mode. What does not fit goes to a later pallet of the plan, or a new one (DT-75); only a box
+     * that fits no pallet, or that is left when the algorithm fails, is recorded as SKIPPED (not loaded).
+     * shortcut: the algorithm is called inside the transaction that holds the load job lock, once per pallet tried;
+     * move the calls out of it if they get slow again (DT-74).
      */
     private void handleHoles(Execution e) {
         Set<Integer> reported = reportedSeqs(e);
@@ -136,28 +139,72 @@ public class LoadingDispatcher {
         if (stranded.isEmpty()) {
             return;
         }
-        List<AlgorithmDtos.FixedBox> fixed = placements.stream()
-                .filter(p -> !out.contains(p) && !stranded.contains(p)).map(PlanMapper::toFixed).toList();
+        List<Placement> left = new ArrayList<>(stranded);
+        try {
+            moveOnto(e.getPalletSeq(), left, findSpots(e, left,
+                    placements.stream().filter(p -> !out.contains(p) && !stranded.contains(p)).toList()));
+            carryOver(e, left);
+        } catch (AlgorithmException ex) {
+            log.warn("Re-plan of execution {} failed ({}), skipping {} boxes", e.getId(), ex.getCode(), left.size());
+        }
+        for (Placement p : left) {
+            skip(e, p, "NO_SUPPORT");
+            p.getBox().markFailed();
+        }
+    }
+
+    /** Puts boxes that no longer fit their pallet on the job's later pallets, then on new ones (DT-75). */
+    private void carryOver(Execution e, List<Placement> left) {
+        for (Execution later : executionRepository.findByLoadJobIdOrderByPalletSeqAsc(e.getLoadJob().getId())) {
+            if (later.getPalletSeq() > e.getPalletSeq() && !left.isEmpty()) {
+                moveOnto(later.getPalletSeq(), left, findSpots(e, left,
+                        later.placements().stream().filter(p -> !isOut(p)).toList()));
+            }
+        }
+        while (!left.isEmpty()) {
+            Map<Long, AlgorithmDtos.Placement> spots = findSpots(e, left, List.of());
+            if (spots.isEmpty()) {
+                return; // too big for any pallet
+            }
+            LocalDate today = LocalDate.now();
+            int seq = e.getPlan().addPallet();
+            int number = executionRepository.lastPalletNumber(
+                    Execution.palletIdPrefix(today, e.getLoadJob().getDestination().getCode())) + 1;
+            executionRepository.save(new Execution(e.getLoadJob(), e.getPlan(), seq, today, number - seq));
+            moveOnto(seq, left, spots);
+        }
+    }
+
+    /** Spots for the boxes around the ones that keep theirs, by box id; a box that does not fit is missing. */
+    private Map<Long, AlgorithmDtos.Placement> findSpots(Execution e, List<Placement> boxes, List<Placement> keep) {
         PalletType pallet = e.getLoadJob().getPalletType();
         Map<Long, AlgorithmDtos.Placement> spots = new HashMap<>();
         try {
-            AlgorithmDtos.Plan replanned = algorithmClient.plan(new AlgorithmDtos.PlanRequest(e.getLoadJob().getId(),
+            algorithmClient.plan(new AlgorithmDtos.PlanRequest(e.getLoadJob().getId(),
                     new AlgorithmDtos.Pallet(pallet.getLengthCm(), pallet.getWidthCm(), pallet.getMaxStackHeightCm()),
-                    stranded.stream().map(p -> PlanMapper.toBoxIn(p.getBox())).toList(),
-                    List.of(e.getPlan().getStrategy().algorithmMode()), fixed)).plans().get(0);
-            replanned.placements().forEach(p -> spots.put(p.boxId(), p));
+                    boxes.stream().map(p -> PlanMapper.toBoxIn(p.getBox())).toList(),
+                    List.of(e.getPlan().getStrategy().algorithmMode()),
+                    keep.stream().map(PlanMapper::toFixed).toList()))
+                    .plans().get(0).placements().forEach(p -> spots.put(p.boxId(), p));
         } catch (AlgorithmException ex) {
-            log.warn("Re-plan of execution {} failed ({}), skipping {} boxes", e.getId(), ex.getCode(), stranded.size());
-        }
-        for (Placement p : stranded) {
-            AlgorithmDtos.Placement spot = spots.get(p.getBox().getId());
-            if (spot == null) {
-                skip(e, p, "NO_SUPPORT");
-                p.getBox().markFailed();
-            } else {
-                PlanMapper.moveTo(p, spot);
+            if (!"PLAN_INFEASIBLE".equals(ex.getCode())) { // that one only means none of them fits
+                throw ex;
             }
         }
+        return spots;
+    }
+
+    /** Moves the boxes that got a spot there and takes them off the list. */
+    private static void moveOnto(int palletSeq, List<Placement> left, Map<Long, AlgorithmDtos.Placement> spots) {
+        left.removeIf(p -> {
+            AlgorithmDtos.Placement spot = spots.get(p.getBox().getId());
+            if (spot == null) {
+                return false;
+            }
+            p.carryTo(palletSeq);
+            PlanMapper.moveTo(p, spot);
+            return true;
+        });
     }
 
     /**
@@ -310,7 +357,7 @@ public class LoadingDispatcher {
     /** The pallet each line's robot works on now, or gets next: one per destination, from the oldest job. */
     public List<Execution> currentExecutions() {
         Set<Long> lines = new HashSet<>();
-        return executionRepository.findByStatusInOrderByIdAsc(List.of(ExecutionStatus.READY, ExecutionStatus.RUNNING))
+        return executionRepository.findByStatusInOrderByLoadJobConfirmedAtAscIdAsc(List.of(ExecutionStatus.READY, ExecutionStatus.RUNNING))
                 .stream().map(Execution::getLoadJob).map(LoadJob::getId).distinct()
                 .map(this::current).flatMap(Optional::stream)
                 .filter(e -> lines.add(e.getLoadJob().getDestination().getId())).toList();

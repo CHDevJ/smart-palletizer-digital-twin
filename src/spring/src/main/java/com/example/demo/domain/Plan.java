@@ -77,7 +77,7 @@ public class Plan {
     @AttributeOverride(name = "z", column = @Column(name = "cog_z", precision = 5, scale = 1))
     private Vec3Cm centerOfGravity;
 
-    /** Pallets this plan needs; each becomes one execution. */
+    /** Pallets this plan needs; each becomes one execution. Grows when carried-over boxes need one more (DT-75). */
     @Column(name = "pallet_count", nullable = false)
     private int palletCount;
 
@@ -108,6 +108,11 @@ public class Plan {
 
     public List<Placement> placementsOn(int palletSeq) {
         return placements.stream().filter(p -> p.getPalletSeq() == palletSeq).toList();
+    }
+
+    /** @return pallet number of the added pallet */
+    public int addPallet() {
+        return ++palletCount;
     }
 
     public void addPlacement(Placement placement) {
