@@ -16,7 +16,7 @@ public interface ExecutionRepository extends JpaRepository<Execution, Long> {
 
     List<Execution> findByLoadJobIdOrderByPalletSeqAsc(Long loadJobId);
 
-    long countByPalletIdStartingWith(String prefix);
+    Optional<Execution> findTopByPalletIdStartingWithOrderByPalletIdDesc(String prefix);
 
     List<Execution> findByStatusInOrderByIdAsc(Collection<ExecutionStatus> statuses);
 

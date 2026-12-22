@@ -99,11 +99,11 @@ class ConfirmCancelTest {
     @Test
     void secondJobOfTheDayContinuesPalletIds() throws Exception {
         when(algorithmClient.plan(any())).thenAnswer(inv -> PlanFlowTest.fakeResponse(inv.getArgument(0)));
-        destinationRepository.save(new Destination("T4", "테스트 T4", 6, // room for both jobs' boxes
+        destinationRepository.save(new Destination("T4", "테스트 T4", 9, // room for every job's boxes
                 destinationRepository.findByCode("A").orElseThrow().getPalletType()));
-        long first = plannedJob("T4", "7401");
+        long first = plannedJob("T4", "7111");
         assertThat(confirm(first, firstPlanId(first))).hasStatusOk();
-        long second = plannedJob("T4", "7402");
+        long second = plannedJob("T4", "7112");
         assertThat(confirm(second, firstPlanId(second))).hasStatusOk();
 
         String prefix = com.example.demo.domain.Execution.palletIdPrefix(java.time.LocalDate.now(), "T4");
@@ -112,6 +112,13 @@ class ConfirmCancelTest {
         var secondPallet = executionRepository.findByLoadJobIdOrderByPalletSeqAsc(second).get(0);
         assertThat(secondPallet.getPalletSeq()).isEqualTo(1);
         assertThat(secondPallet.getPalletId()).isEqualTo(prefix + "02");
+
+        // cancel deletes the first job's pallet; the next job must not reuse -02
+        assertThat(cancel(first)).hasStatusOk();
+        long third = plannedJob("T4", "7113");
+        assertThat(confirm(third, firstPlanId(third))).hasStatusOk();
+        assertThat(executionRepository.findByLoadJobIdOrderByPalletSeqAsc(third).get(0).getPalletId())
+                .isEqualTo(prefix + "03");
     }
 
     private Destination destination(String code) {

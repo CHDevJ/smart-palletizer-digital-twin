@@ -72,13 +72,13 @@ public class Execution {
     @OrderBy("seq ASC")
     private List<ExecutionStep> steps = new ArrayList<>();
 
-    /** @param usedToday pallet IDs this destination already got today, so a second load job does not reuse -01 */
-    public Execution(LoadJob loadJob, Plan plan, int palletSeq, LocalDate day, long usedToday) {
+    /** @param lastToday highest pallet number this destination already got today, so a second load job does not reuse -01 */
+    public Execution(LoadJob loadJob, Plan plan, int palletSeq, LocalDate day, int lastToday) {
         this.loadJob = loadJob;
         this.plan = plan;
         this.palletSeq = palletSeq;
         this.palletId = "%s%02d".formatted(palletIdPrefix(day, loadJob.getDestination().getCode()),
-                usedToday + palletSeq);
+                lastToday + palletSeq);
         this.status = ExecutionStatus.READY;
     }
 
