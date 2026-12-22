@@ -7,6 +7,7 @@ import com.example.demo.common.ApiException;
 import com.example.demo.domain.Box;
 import com.example.demo.domain.BoxStatus;
 import com.example.demo.domain.LoadJob;
+import com.example.demo.domain.LoadJobStatus;
 import com.example.demo.domain.PalletType;
 import com.example.demo.domain.Placement;
 import com.example.demo.domain.Plan;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * as-is / to-be (DT-41, 「프론트 화면 구성(초안)」 4번 "가. 실측 없이"): what goes wrong when the plan made from the
@@ -53,6 +55,11 @@ public class ComparisonService {
         }
     }
 
+    /**
+     * Results of completed load jobs, whose boxes no longer change (DT-72): to-be calls the algorithm for a minute or two.
+     * shortcut: kept in memory, so the first request after a restart computes it again; store it if that matters.
+     */
+    private final Map<Long, Comparison> completed = new ConcurrentHashMap<>();
     private final LoadJobRepository loadJobRepository;
     private final BoxRepository boxRepository;
     private final PlanningWorker planningWorker;
@@ -63,6 +70,10 @@ public class ComparisonService {
         LoadJob job = loadJobRepository.findById(loadJobId)
                 .orElseThrow(() -> ApiException.notFound("LOAD_JOB_NOT_FOUND", "적재 작업을 찾을 수 없습니다.",
                         Map.of("loadJobId", loadJobId)));
+        Comparison cached = completed.get(loadJobId);
+        if (cached != null) {
+            return cached;
+        }
         Plan plan = job.getConfirmedPlan();
         // rejected boxes are on neither side; boxes not measured yet cannot be compared
         List<Box> boxes = boxRepository.findByLoadJobIdOrderByIdAsc(loadJobId).stream()
@@ -71,7 +82,12 @@ public class ComparisonService {
             throw new ApiException(HttpStatus.CONFLICT, "COMPARISON_NOT_READY",
                     "확정된 안과 측정된 상자가 있어야 비교할 수 있습니다.", Map.of("loadJobId", loadJobId));
         }
-        return new Comparison(loadJobId, plan.getStrategy().name(), boxes.size(), asIs(job, plan, boxes), toBe(job, plan, boxes));
+        Comparison result = new Comparison(loadJobId, plan.getStrategy().name(), boxes.size(), asIs(job, plan, boxes),
+                toBe(job, plan, boxes));
+        if (job.getStatus() == LoadJobStatus.COMPLETED) {
+            completed.put(loadJobId, result);
+        }
+        return result;
     }
 
     private static AsIs asIs(LoadJob job, Plan plan, List<Box> boxes) {
