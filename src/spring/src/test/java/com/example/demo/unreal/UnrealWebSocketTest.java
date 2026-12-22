@@ -36,7 +36,10 @@ import java.util.function.Predicate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -305,13 +308,11 @@ class UnrealWebSocketTest {
     }
 
     @Test
-    void boxOnSupportsMeasuredAtDifferentHeightsIsReplanned() throws Exception {
+    void boxOnSupportsOfDifferentHeightsWaitsForBothAndRestsOnTheHigher() throws Exception {
         doAnswer(inv -> {
             AlgorithmDtos.PlanRequest r = inv.getArgument(0);
-            if (!r.fixed().isEmpty()) { // re-plan: the top box goes onto box 1 alone, at its measured height
-                return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
-                        List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 0, 0, 10.6, 30, 20, 10, 0)),
-                        List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)));
+            if (!r.fixed().isEmpty()) {
+                throw new AssertionError("nothing should be re-planned");
             }
             long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId(), b3 = r.boxes().get(2).boxId();
             return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
@@ -323,17 +324,23 @@ class UnrealWebSocketTest {
         long jobId = plannedJob("WC", "7233", 3);
         JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
         long b1 = preview.at("/data/cells/0/placements/0/boxId").asLong();
+        long b2 = preview.at("/data/cells/0/placements/1/boxId").asLong();
         long b3 = preview.at("/data/cells/0/placements/2/boxId").asLong();
         long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
         assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
 
-        // box 1 is 0.6 cm taller than planned, box 2 has not come: box 3 would rest on box 1 only
+        // box 1 is 0.6 cm taller than planned and placed; box 2 has not come, so box 3 must wait for it
         assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":10.6}")).hasStatus(201);
         assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
         measureOk(b3);
+        assertThat(stepAssigns(executionId)).hasSize(1);
+
+        measureOk(b2);
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b2);
+        assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
         JsonNode top = lastStepAssign(executionId);
         assertThat(top.at("/data/boxId").asLong()).isEqualTo(b3);
-        assertThat(top.at("/data/positionCm/x").asDouble()).isEqualTo(15.0); // re-planned onto box 1
+        assertThat(top.at("/data/positionCm/x").asDouble()).isEqualTo(30.0); // same spot (center), not re-planned
         assertThat(top.at("/data/positionCm/z").asDouble()).isEqualTo(10.6);
     }
 
@@ -348,7 +355,7 @@ class UnrealWebSocketTest {
         long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
         assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
 
-        assertThat(measure(b2, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.8}")).hasStatus(201); // box 3 now rests on box 1 only
+        assertThat(measure(b2, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.8}")).hasStatus(201);
         assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
         assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.6}")).hasStatus(201); // lower than box 2
         assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
@@ -368,7 +375,7 @@ class UnrealWebSocketTest {
         long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
         assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
 
-        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":10.2}")).hasStatus(201); // box 3 now rests on box 1 only
+        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":10.2}")).hasStatus(201);
         assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
         measureOk(b3);
         assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b1); // box 3 waits
@@ -377,6 +384,59 @@ class UnrealWebSocketTest {
         assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
         assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
         assertThat(lastStepAssign(executionId).at("/data/positionCm/z").asDouble()).isEqualTo(10.3);
+    }
+
+    /** Box 2 is rejected: box 3 still has enough of box 1 under it and rests on its real top, not at box 2's height. */
+    @Test
+    void boxThatKeepsEnoughSupportDropsToItWhenTheHigherOneIsRejected() throws Exception {
+        planBoxAcrossTwo();
+        long jobId = plannedJob("WH", "7253", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode p = preview.at("/data/cells/0/placements");
+        long b1 = p.get(0).at("/boxId").asLong(), b2 = p.get(1).at("/boxId").asLong(), b3 = p.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.6}")).hasStatus(201);
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+        assertThat(measure(b2, "REJECT", "\"SIZE_MISMATCH\"")).hasStatus(201);
+        measureOk(b3);
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
+        assertThat(lastStepAssign(executionId).at("/data/positionCm/z").asDouble()).isEqualTo(9.6);
+        verify(algorithmClient, never()).plan(argThat(r -> r != null && r.loadJobId() == jobId && !r.fixed().isEmpty()));
+    }
+
+    /** Stack of three, the middle one is rejected: the top box is re-planned, not dropped a whole layer onto box 1. */
+    @Test
+    void boxWhoseOnlySupportIsRejectedIsReplannedInsteadOfDropped() throws Exception {
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            if (!r.fixed().isEmpty()) {
+                return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
+                        List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 60, 0, 0, 30, 20, 10, 0)),
+                        List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)));
+            }
+            long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId(), b3 = r.boxes().get(2).boxId();
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
+                    List.of(new AlgorithmDtos.Placement(1, b1, 0, 0, 0, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(2, b2, 0, 0, 10, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(3, b3, 0, 0, 20, 30, 20, 10, 0)),
+                    List.of(), new AlgorithmDtos.Metrics(0.3, 30.0, 1.0, 0.1, 80), false)).toList());
+        }).when(algorithmClient).plan(any());
+        long jobId = plannedJob("WI", "7254", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode p = preview.at("/data/cells/0/placements");
+        long b1 = p.get(0).at("/boxId").asLong(), b2 = p.get(1).at("/boxId").asLong(), b3 = p.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        measureOk(b1);
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+        assertThat(measure(b2, "REJECT", "\"SIZE_MISMATCH\"")).hasStatus(201);
+        measureOk(b3);
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
+        assertThat(lastStepAssign(executionId).at("/data/positionCm/x").asDouble()).isEqualTo(75.0);
+        assertThat(lastStepAssign(executionId).at("/data/positionCm/z").asDouble()).isEqualTo(0.0);
     }
 
     /** Boxes 1 and 2 side by side, box 3 across both and mostly on box 1; a re-plan keeps its spot on the highest box. */
@@ -396,6 +456,35 @@ class UnrealWebSocketTest {
                             new AlgorithmDtos.Placement(3, b3, 10, 0, 10, 30, 20, 10, 0)),
                     List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList());
         }).when(algorithmClient).plan(any());
+    }
+
+    @Test
+    void boxPlannedOnPctHeightGridRestsOnTheRealTopWithoutReplan() throws Exception {
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            if (!r.fixed().isEmpty()) {
+                throw new AssertionError("nothing should be re-planned");
+            }
+            long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId();
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
+                    List.of(new AlgorithmDtos.Placement(1, b1, 0, 0, 0, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(2, b2, 0, 0, 10.6, 30, 20, 10, 0)), // PCT: height rounded up
+                    List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList());
+        }).when(algorithmClient).plan(any());
+        long jobId = plannedJob("WD", "7234", 2);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        long b1 = preview.at("/data/cells/0/placements/0/boxId").asLong();
+        long b2 = preview.at("/data/cells/0/placements/1/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        measureOk(b2);
+        assertThat(stepAssigns(executionId)).isEmpty(); // still waits for the box 0.6 cm under it
+        measureOk(b1);
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+        JsonNode top = lastStepAssign(executionId);
+        assertThat(top.at("/data/boxId").asLong()).isEqualTo(b2);
+        assertThat(top.at("/data/positionCm/z").asDouble()).isEqualTo(10.0);
     }
 
     @Test

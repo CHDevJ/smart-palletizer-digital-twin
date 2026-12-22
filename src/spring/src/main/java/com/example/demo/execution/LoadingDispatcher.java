@@ -50,6 +50,11 @@ public class LoadingDispatcher {
 
     /** Two faces touch when their heights differ by less than this (cm, plan values have one decimal). */
     private static final BigDecimal TOUCH_CM = new BigDecimal("0.05");
+    /**
+     * A box still rests on one whose top is up to this far below its bottom: PCT plans heights on a 1 cm grid,
+     * so its boxes float up to 1 cm above the real top under them (DT-66).
+     */
+    private static final BigDecimal SUPPORT_GAP_CM = BigDecimal.ONE;
     /** Below this share of its footprint on boxes that are still there, a box is re-planned (algorithm's lowest limit). */
     private static final double MIN_SUPPORT = 0.6;
     /** Beyond this difference on any side a measured box no longer fits its spot (vision's SIZE_LIMIT_CM). */
@@ -209,8 +214,8 @@ public class LoadingDispatcher {
 
     /**
      * Boxes measured OK go on with their measured size, not the QR size the plan was made with (DT-64).
-     * Up to REPLAN_OVER_CM off on every side a box keeps its spot (the 1 cm box gap takes it) and the boxes
-     * resting on it move up or down with its height. Further off, it is returned to be re-planned.
+     * Up to REPLAN_OVER_CM off on every side a box keeps its spot (the 1 cm box gap takes it); further off, it is
+     * returned to be re-planned. Every box then rests on the real tops under it (measured sizes, PCT's 1 cm grid).
      * shortcut: a box pushed up may end above the pallet's height limit by the sum of the differences under it.
      */
     private Set<Placement> applyMeasuredSizes(List<Placement> placements, Set<Integer> reported) {
@@ -221,7 +226,6 @@ public class LoadingDispatcher {
             under.put(p, beneath(p, placements));
         });
         Set<Placement> resized = new HashSet<>();
-        boolean changed = false;
         for (Placement p : restsOn.keySet()) {
             Vec3Cm measured = measuredSize(p);
             if (measured == null || sameSize(measured, p.getSize())) {
@@ -231,23 +235,18 @@ public class LoadingDispatcher {
                 resized.add(p);
             } else {
                 p.resize(measured, p.getPosition().getZ());
-                changed = true;
             }
         }
-        if (changed) { // lowest first, so a box rests on the new tops under it
-            for (Placement p : restsOn.keySet().stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
-                List<BigDecimal> tops = restsOn.get(p).stream().map(LoadingDispatcher::top).sorted().toList();
-                if (tops.isEmpty() || resized.contains(p)) {
-                    continue;
-                }
-                BigDecimal highest = under.get(p).stream().map(LoadingDispatcher::top)
-                        .reduce(tops.get(tops.size() - 1), BigDecimal::max);
-                if (highest.subtract(tops.get(0)).compareTo(TOUCH_CM) >= 0) {
-                    resized.add(p); // the boxes under it no longer share one height: it would rest on only some of them
-                } else {
-                    p.resize(p.getSize(), highest);
-                }
+        // lowest first, so a box rests on the highest real top under it; supports more than SUPPORT_GAP_CM lower drop
+        // out of supporters() afterwards and the support ratio decides whether the box is re-planned. A box whose
+        // supports are all gone stays where it is: it must be re-planned, not dropped onto a lower box.
+        for (Placement p : restsOn.keySet().stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
+            if (resized.contains(p) || restsOn.get(p).stream().allMatch(LoadingDispatcher::isOut)) {
+                continue;
             }
+            under.get(p).stream().map(LoadingDispatcher::top).max(Comparator.naturalOrder())
+                    .filter(top -> top.compareTo(p.getPosition().getZ()) != 0)
+                    .ifPresent(top -> p.resize(p.getSize(), top));
         }
         return resized;
     }
@@ -338,7 +337,7 @@ public class LoadingDispatcher {
         return seqs;
     }
 
-    /** Placements on the same pallet whose top face touches p's bottom face and overlaps its footprint. */
+    /** Placements on the same pallet whose top is at p's bottom or up to SUPPORT_GAP_CM under it, overlapping its footprint. */
     static List<Placement> supporters(Placement p, List<Placement> samePallet) {
         BigDecimal bottom = p.getPosition().getZ();
         if (bottom.signum() == 0) {
@@ -346,7 +345,10 @@ public class LoadingDispatcher {
         }
         return samePallet.stream()
                 .filter(q -> q != p)
-                .filter(q -> top(q).subtract(bottom).abs().compareTo(TOUCH_CM) < 0)
+                .filter(q -> {
+                    BigDecimal gap = bottom.subtract(top(q));
+                    return gap.compareTo(TOUCH_CM.negate()) > 0 && gap.compareTo(SUPPORT_GAP_CM) < 0;
+                })
                 .filter(q -> overlaps(q, p))
                 .toList();
     }

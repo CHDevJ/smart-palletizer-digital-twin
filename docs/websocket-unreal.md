@@ -26,6 +26,7 @@
 - 파레트를 끝내는 것은 서버다. 마지막 `step.result`(또는 불량 처리)로 모든 상자가 끝나면 서버가 실행을 `COMPLETED`로 바꾸고 `pallet.swap.request`를 보낸다
 - 불량(`REJECTED`)이나 로봇 실패(`FAILED`)로 빠진 상자 위의 상자는 서버가 남은 자리로 다시 계산한다. 옮겨진 상자는 `step.assign`에 새 좌표가 들어 있으므로, 언리얼은 `execution.assign`의 좌표 대신 **`step.assign`의 좌표를 쓴다**. 이 파레트에 자리가 없으면 상자는 뒤 파레트로 넘어간다(DT-75). `seq`는 그대로이고, 옮겨 간 파레트의 `execution.assign` `placements`에 들어 있다. 뒤 파레트에도 자리가 없으면 파레트가 하나 늘어난다: 마지막이던 파레트의 `pallet.swap.request`에 `nextPalletId`가 있고, 그 뒤 `execution.assign`의 `palletCount`가 `plan.preview` 때보다 크다. 추가된 파레트의 `palletId` 번호는 앞 파레트와 이어지지 않을 수 있다. 어느 파레트에도 못 놓는 상자만 `SKIPPED`(`NO_SUPPORT`)로 기록되고 지시가 가지 않는다
 - 측정 `OK`가 난 상자는 실측 크기로 간다(DT-64). 1.0cm 이하로 다르면 같은 자리에 `step.assign`의 `sizeCm`만 실측값이고, 그 위 상자의 `positionCm.z`는 실측 높이에 맞춰진다. 1.0cm 넘게 다르면 위와 같이 다시 계산한다
+- 위 상자의 `positionCm.z`는 아래에 걸친 상자들의 실제 윗면 중 가장 높은 곳이다(DT-66). PCT 적재안은 높이를 1cm 격자로 올려 계산하므로 `execution.assign`의 z보다 최대 1cm 낮을 수 있다
 
 ## 구현 상태 (2026-12-18, Jira DT-31·DT-34)
 - 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel`, `step.assign`, `pallet.swap.request`, `control` 보내기. `hello`, `execution.started`, `step.result`, `execution.completed`, `pallet.swapped` 처리. 받은 메시지마다 `ack`
