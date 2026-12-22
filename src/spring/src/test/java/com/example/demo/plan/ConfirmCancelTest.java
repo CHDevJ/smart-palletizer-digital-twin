@@ -8,6 +8,7 @@ import com.example.demo.domain.LoadJobStatus;
 import com.example.demo.repository.BoxRepository;
 import com.example.demo.domain.BoxStatus;
 import com.example.demo.repository.DestinationRepository;
+import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,7 @@ class ConfirmCancelTest {
     @Autowired DestinationRepository destinationRepository;
     @Autowired LoadJobRepository loadJobRepository;
     @Autowired BoxRepository boxRepository;
+    @Autowired ExecutionRepository executionRepository;
     @Autowired TransactionTemplate tx;
     @MockitoBean AlgorithmClient algorithmClient;
 
@@ -92,6 +94,24 @@ class ConfirmCancelTest {
         assertThat(mvc.post().uri("/api/v1/load-jobs/{id}/confirm", job2).contentType(MediaType.APPLICATION_JSON)
                 .content("{}").exchange()).hasStatus(HttpStatus.BAD_REQUEST)
                 .bodyJson().extractingPath("$.error.code").isEqualTo("VALIDATION_ERROR");
+    }
+
+    @Test
+    void secondJobOfTheDayContinuesPalletIds() throws Exception {
+        when(algorithmClient.plan(any())).thenAnswer(inv -> PlanFlowTest.fakeResponse(inv.getArgument(0)));
+        destinationRepository.save(new Destination("T4", "테스트 T4", 6, // room for both jobs' boxes
+                destinationRepository.findByCode("A").orElseThrow().getPalletType()));
+        long first = plannedJob("T4", "7401");
+        assertThat(confirm(first, firstPlanId(first))).hasStatusOk();
+        long second = plannedJob("T4", "7402");
+        assertThat(confirm(second, firstPlanId(second))).hasStatusOk();
+
+        String prefix = com.example.demo.domain.Execution.palletIdPrefix(java.time.LocalDate.now(), "T4");
+        assertThat(executionRepository.findByLoadJobIdOrderByPalletSeqAsc(first).get(0).getPalletId())
+                .isEqualTo(prefix + "01");
+        var secondPallet = executionRepository.findByLoadJobIdOrderByPalletSeqAsc(second).get(0);
+        assertThat(secondPallet.getPalletSeq()).isEqualTo(1);
+        assertThat(secondPallet.getPalletId()).isEqualTo(prefix + "02");
     }
 
     private Destination destination(String code) {

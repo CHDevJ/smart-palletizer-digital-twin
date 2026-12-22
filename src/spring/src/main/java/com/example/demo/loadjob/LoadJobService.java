@@ -125,9 +125,12 @@ public class LoadJobService {
         }
         job.confirm(plan);
         LocalDate today = LocalDate.now();
+        // shortcut: two confirms for the same destination at the same moment can still share IDs (the lock is per job), lock the destination if that happens
+        long usedToday = executionRepository.countByPalletIdStartingWith(
+                Execution.palletIdPrefix(today, job.getDestination().getCode()));
         List<Execution> executions = new ArrayList<>();
         for (int pallet = 1; pallet <= plan.getPalletCount(); pallet++) {
-            executions.add(executionRepository.save(new Execution(job, plan, pallet, today)));
+            executions.add(executionRepository.save(new Execution(job, plan, pallet, today, usedToday)));
         }
         unrealNotifier.confirmed(executions.get(0));
         webNotifier.planConfirmed(job, plan, executions);

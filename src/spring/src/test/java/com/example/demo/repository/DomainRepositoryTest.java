@@ -105,7 +105,7 @@ class DomainRepositoryTest {
         planRepository.save(plan);
         job.confirm(plan);
 
-        Execution execution = new Execution(job, plan, 1, java.time.LocalDate.of(2026, 12, 18));
+        Execution execution = new Execution(job, plan, 1, java.time.LocalDate.of(2026, 12, 18), 0);
         execution.addStep(ExecutionStep.builder().seq(1).box(box).result(StepResult.PLACED)
                 .actualPosition(vec("20.1", "15.0", "0.0")).actualYawDeg(0).positionErrorCm(bd("0.1")).build());
         executionRepository.save(execution);
