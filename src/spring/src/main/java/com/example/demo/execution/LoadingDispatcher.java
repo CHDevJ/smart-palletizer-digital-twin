@@ -97,8 +97,8 @@ public class LoadingDispatcher {
         Optional<Placement> next = placements.stream()
                 .filter(p -> !reported.contains(p.getSeq()))
                 .filter(p -> p.getBox().getStatus() == BoxStatus.BUFFERED)
-                .filter(p -> supporters(p, placements).stream().filter(s -> !isOut(s))
-                        .allMatch(s -> s.getBox().getStatus() == BoxStatus.PLACED))
+                .filter(p -> beneath(p, placements).stream()
+                        .allMatch(q -> q.getBox().getStatus() == BoxStatus.PLACED))
                 .min(Comparator.comparingInt(Placement::getSeq));
         if (next.isPresent()) {
             e.dispatched(next.get().getSeq());
@@ -218,8 +218,7 @@ public class LoadingDispatcher {
         Map<Placement, List<Placement>> under = new HashMap<>(); // also those it does not touch but could sink into
         placements.stream().filter(p -> !reported.contains(p.getSeq())).forEach(p -> {
             restsOn.put(p, supporters(p, placements));
-            under.put(p, placements.stream().filter(q -> q != p && !isOut(q) && overlaps(q, p))
-                    .filter(q -> top(q).subtract(p.getPosition().getZ()).compareTo(TOUCH_CM) < 0).toList());
+            under.put(p, beneath(p, placements));
         });
         Set<Placement> resized = new HashSet<>();
         boolean changed = false;
@@ -350,6 +349,12 @@ public class LoadingDispatcher {
                 .filter(q -> top(q).subtract(bottom).abs().compareTo(TOUCH_CM) < 0)
                 .filter(q -> overlaps(q, p))
                 .toList();
+    }
+
+    /** Boxes still on the pallet that p lies or hangs over. They go first: once p is there they cannot get in under it. */
+    private static List<Placement> beneath(Placement p, List<Placement> samePallet) {
+        return samePallet.stream().filter(q -> q != p && !isOut(q) && overlaps(q, p))
+                .filter(q -> q.getPosition().getZ().compareTo(p.getPosition().getZ()) < 0).toList();
     }
 
     /** Footprints overlap with positive area. Position is the bottom center, size is after rotation. */

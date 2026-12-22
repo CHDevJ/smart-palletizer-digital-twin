@@ -340,6 +340,47 @@ class UnrealWebSocketTest {
     /** Box 3 lies across boxes 1 and 2. Once they differ in height it rests on the higher one, whichever that is. */
     @Test
     void boxLoweredWithItsSupportDoesNotSinkIntoTheBoxNextToIt() throws Exception {
+        planBoxAcrossTwo();
+        long jobId = plannedJob("WF", "7251", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode p = preview.at("/data/cells/0/placements");
+        long b1 = p.get(0).at("/boxId").asLong(), b2 = p.get(1).at("/boxId").asLong(), b3 = p.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        assertThat(measure(b2, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.8}")).hasStatus(201); // box 3 now rests on box 1 only
+        assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
+        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.6}")).hasStatus(201); // lower than box 2
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+        measureOk(b3);
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
+        assertThat(lastStepAssign(executionId).at("/data/positionCm/z").asDouble()).isEqualTo(9.8);
+    }
+
+    /** Box 2 comes late and lower than box 1, so box 3 does not touch it; box 3 still hangs over its spot. */
+    @Test
+    void boxHangingOverALateBoxWaitsForIt() throws Exception {
+        planBoxAcrossTwo();
+        long jobId = plannedJob("WG", "7252", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode p = preview.at("/data/cells/0/placements");
+        long b1 = p.get(0).at("/boxId").asLong(), b2 = p.get(1).at("/boxId").asLong(), b3 = p.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":10.2}")).hasStatus(201); // box 3 now rests on box 1 only
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+        measureOk(b3);
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b1); // box 3 waits
+        assertThat(measure(b2, "OK", "null", "{\"w\":30,\"d\":20,\"h\":10.3}")).hasStatus(201); // higher than box 1 after all
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b2);
+        assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
+        assertThat(lastStepAssign(executionId).at("/data/positionCm/z").asDouble()).isEqualTo(10.3);
+    }
+
+    /** Boxes 1 and 2 side by side, box 3 across both and mostly on box 1; a re-plan keeps its spot on the highest box. */
+    private void planBoxAcrossTwo() {
         doAnswer(inv -> {
             AlgorithmDtos.PlanRequest r = inv.getArgument(0);
             if (!r.fixed().isEmpty()) { // re-plan: same spot, on the highest box under it
@@ -355,20 +396,6 @@ class UnrealWebSocketTest {
                             new AlgorithmDtos.Placement(3, b3, 10, 0, 10, 30, 20, 10, 0)),
                     List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList());
         }).when(algorithmClient).plan(any());
-        long jobId = plannedJob("WF", "7251", 3);
-        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
-        JsonNode p = preview.at("/data/cells/0/placements");
-        long b1 = p.get(0).at("/boxId").asLong(), b2 = p.get(1).at("/boxId").asLong(), b3 = p.get(2).at("/boxId").asLong();
-        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
-        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
-
-        assertThat(measure(b2, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.8}")).hasStatus(201); // box 3 now rests on box 1 only
-        assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
-        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.6}")).hasStatus(201); // lower than box 2
-        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
-        measureOk(b3);
-        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
-        assertThat(lastStepAssign(executionId).at("/data/positionCm/z").asDouble()).isEqualTo(9.8);
     }
 
     @Test
