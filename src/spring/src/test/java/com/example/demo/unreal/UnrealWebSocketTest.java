@@ -337,6 +337,40 @@ class UnrealWebSocketTest {
         assertThat(top.at("/data/positionCm/z").asDouble()).isEqualTo(10.6);
     }
 
+    /** Box 3 lies across boxes 1 and 2. Once they differ in height it rests on the higher one, whichever that is. */
+    @Test
+    void boxLoweredWithItsSupportDoesNotSinkIntoTheBoxNextToIt() throws Exception {
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            if (!r.fixed().isEmpty()) { // re-plan: same spot, on the highest box under it
+                double top = r.fixed().stream().mapToDouble(f -> f.z().add(f.h()).doubleValue()).max().orElse(0);
+                return new AlgorithmDtos.PlanResponse(r.loadJobId(), List.of(new AlgorithmDtos.Plan(r.modes().get(0),
+                        List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 10, 0, top, 30, 20, 10, 0)),
+                        List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)));
+            }
+            long b1 = r.boxes().get(0).boxId(), b2 = r.boxes().get(1).boxId(), b3 = r.boxes().get(2).boxId();
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
+                    List.of(new AlgorithmDtos.Placement(1, b1, 0, 0, 0, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(2, b2, 31, 0, 0, 30, 20, 10, 0),
+                            new AlgorithmDtos.Placement(3, b3, 10, 0, 10, 30, 20, 10, 0)),
+                    List.of(), new AlgorithmDtos.Metrics(0.3, 20.0, 1.0, 0.1, 80), false)).toList());
+        }).when(algorithmClient).plan(any());
+        long jobId = plannedJob("WF", "7251", 3);
+        JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);
+        JsonNode p = preview.at("/data/cells/0/placements");
+        long b1 = p.get(0).at("/boxId").asLong(), b2 = p.get(1).at("/boxId").asLong(), b3 = p.get(2).at("/boxId").asLong();
+        long executionId = confirm(jobId, preview.at("/data/cells/0/planId").asLong());
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + executionId + "}"))).isTrue();
+
+        assertThat(measure(b2, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.8}")).hasStatus(201); // box 3 now rests on box 1 only
+        assertThat(ok(receive("step.result", step(executionId, 2, b2, "PLACED", null)))).isTrue();
+        assertThat(measure(b1, "OK", "null", "{\"w\":30,\"d\":20,\"h\":9.6}")).hasStatus(201); // lower than box 2
+        assertThat(ok(receive("step.result", step(executionId, 1, b1, "PLACED", null)))).isTrue();
+        measureOk(b3);
+        assertThat(lastStepAssign(executionId).at("/data/boxId").asLong()).isEqualTo(b3);
+        assertThat(lastStepAssign(executionId).at("/data/positionCm/z").asDouble()).isEqualTo(9.8);
+    }
+
     @Test
     void nextPalletIsAssignedAfterTheSwap() throws Exception {
         long jobId = plannedJob("W4", "7204", 12); // the fake algorithm takes 10 per pallet
