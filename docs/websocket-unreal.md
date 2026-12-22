@@ -69,7 +69,7 @@
 | `box.spawn` | 백엔드 → 언리얼 | 상자 측정이 등록된 직후. 비전 라인에 상자를 띄움 |
 | `plan.preview` | 백엔드 → 언리얼 | 시뮬레이션으로 적재안 3개 계산이 끝났을 때. 비교 칸 CellA·CellB·CellC에 표시 |
 | `plan.preview.clear` | 백엔드 → 언리얼 | 확정이나 취소로 비교 화면을 닫을 때 |
-| `execution.assign` | 백엔드 → 언리얼 | 웹에서 적재안을 확정했을 때(파레트 1), `pallet.swapped`를 받았을 때(다음 파레트) |
+| `execution.assign` | 백엔드 → 언리얼 | 웹에서 적재안을 확정했을 때(파레트 1), `pallet.swapped`를 받았을 때(다음 파레트, 또는 같은 도착지에서 기다리던 다음 적재 작업의 파레트 1) |
 | `execution.cancel` | 백엔드 → 언리얼 | 시작 전 작업이 취소됐을 때 |
 | `execution.started` | 언리얼 → 백엔드 | 로봇이 첫 상자를 집기 직전 |
 | `step.assign` | 백엔드 → 언리얼 | 지금 놓을 상자 하나. 상자가 들어오거나 앞 상자의 `step.result`를 받았을 때 |
@@ -288,7 +288,7 @@
   "data": { "destinationId": 3, "removedPalletId": "PLT-20261215-C-01", "newPalletId": "PLT-20261215-C-02", "executionId": 301, "forkliftId": "forklift-01" }
 }
 ```
-`executionId`는 끝난 파레트의 실행이다. `removedPalletId`, `newPalletId`는 `pallet.swap.request`의 `palletId`, `nextPalletId`를 그대로 넣는다. 서버는 이걸 받으면 다음 파레트의 `execution.assign`을 보낸다.
+`executionId`는 끝난 파레트의 실행이다. `removedPalletId`, `newPalletId`는 `pallet.swap.request`의 `palletId`, `nextPalletId`를 그대로 넣는다. 서버는 이걸 받으면 다음 파레트의 `execution.assign`을 보낸다. 끝난 적재 작업의 마지막 파레트였다면, 같은 도착지에서 확정을 받고 기다리던 다음 적재 작업의 파레트 1을 보낸다(로봇이 바빠 확정 때 `ROBOT_BUSY`로 거절한 것, DT-60).
 
 ### control (백엔드 → 언리얼)
 ```json

@@ -59,7 +59,7 @@ public class UnrealWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         if ("ack".equals(in.type())) {
-            return; // shortcut: acks are not tracked because nothing is re-sent yet
+            return; // shortcut: acks are not tracked; a refused execution.assign (ROBOT_BUSY) is sent again after pallet.swapped or hello, track acks if other messages need retries
         }
         List<UnrealNotifier.Outbound> resend = List.of();
         Ack ack;
