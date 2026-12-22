@@ -264,6 +264,41 @@ class UnrealWebSocketTest {
     }
 
     @Test
+    void nextJobOfTheLineIsAssignedAfterThePreviousJobsLastSwap() throws Exception {
+        destinationRepository.save(new Destination("W8", "test W8", 6, // room for both jobs' boxes
+                destinationRepository.findByCode("A").orElseThrow().getPalletType()));
+        long job1 = plannedJob("W8", "7208", 3);
+        JsonNode preview1 = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == job1);
+        for (JsonNode p : preview1.at("/data/cells/0/placements")) {
+            measureOk(p.at("/boxId").asLong());
+        }
+        long first = confirm(job1, preview1.at("/data/cells/0/planId").asLong());
+
+        // confirmed while the line has a job: Unreal answers this assign with ROBOT_BUSY
+        long job2 = plannedJob("W8", "7218", 3);
+        JsonNode preview2 = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == job2);
+        long queued = confirm(job2, preview2.at("/data/cells/0/planId").asLong());
+        assertThat(assignsOf(queued)).isEqualTo(1);
+
+        // reconnect: only the line's first job is assigned again
+        receive("hello", "{\"clientId\":\"unreal-sim-01\",\"robots\":[]}");
+        assertThat(assignsOf(first)).isEqualTo(2);
+        assertThat(assignsOf(queued)).isEqualTo(1);
+
+        assertThat(ok(receive("execution.started", "{\"executionId\":" + first + "}"))).isTrue();
+        placeEverything(first, 3);
+        String today = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
+        assertThat(ok(receive("pallet.swapped", "{\"executionId\":" + first + ",\"removedPalletId\":\"PLT-" + today
+                + "-W8-01\",\"newPalletId\":null}"))).isTrue();
+        assertThat(assignsOf(queued)).isEqualTo(2);
+    }
+
+    private long assignsOf(long executionId) {
+        return sent.stream().filter(m -> type(m, "execution.assign") && m.at("/data/executionId").asLong() == executionId)
+                .count();
+    }
+
+    @Test
     void operatorExcludesThePlannedBoxOfAQrUnreadableReject() throws Exception {
         long jobId = plannedJob("W5", "7205", 3);
         JsonNode preview = await(m -> type(m, "plan.preview") && m.at("/data/loadJobId").asLong() == jobId);

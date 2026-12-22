@@ -181,12 +181,18 @@ public class LoadingDispatcher {
         webNotifier.palletCompleted(e, next.orElse(null));
     }
 
-    /** Unreal swapped the full pallet; hand it the next one. */
+    /**
+     * Unreal swapped the full pallet; hand it the next one. After a job's last pallet that is the line's next
+     * confirmed job, whose assign Unreal refused with ROBOT_BUSY when it was confirmed.
+     */
     public void palletSwapped(Execution finished) {
+        Long destinationId = finished.getLoadJob().getDestination().getId();
         executionRepository.findByLoadJobIdOrderByPalletSeqAsc(finished.getLoadJob().getId()).stream()
                 .filter(x -> x.getPalletSeq() == finished.getPalletSeq() + 1)
-                .filter(x -> x.getStatus() == ExecutionStatus.READY)
                 .findFirst()
+                .or(() -> currentExecutions().stream()
+                        .filter(x -> x.getLoadJob().getDestination().getId().equals(destinationId)).findFirst())
+                .filter(x -> x.getStatus() == ExecutionStatus.READY)
                 .ifPresent(notifier::assignNext);
     }
 
@@ -220,10 +226,12 @@ public class LoadingDispatcher {
         return twiceDistance.compareTo(sizeA.add(sizeB).subtract(TOUCH_CM)) < 0;
     }
 
-    /** For hello: what Unreal needs again after reconnecting. */
+    /** The pallet each line's robot works on now, or gets next: one per destination, from the oldest job. */
     public List<Execution> currentExecutions() {
+        Set<Long> lines = new HashSet<>();
         return executionRepository.findByStatusInOrderByIdAsc(List.of(ExecutionStatus.READY, ExecutionStatus.RUNNING))
                 .stream().map(Execution::getLoadJob).map(LoadJob::getId).distinct()
-                .map(this::current).flatMap(Optional::stream).toList();
+                .map(this::current).flatMap(Optional::stream)
+                .filter(e -> lines.add(e.getLoadJob().getDestination().getId())).toList();
     }
 }
