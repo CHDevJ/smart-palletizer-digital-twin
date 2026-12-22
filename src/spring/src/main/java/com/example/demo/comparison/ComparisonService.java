@@ -81,9 +81,13 @@ public class ComparisonService {
         Set<Long> compared = new TreeSet<>(boxes.stream().map(Box::getId).toList());
         Set<Long> overlapping = new TreeSet<>(), out = new TreeSet<>(), over = new TreeSet<>();
         double height = 0;
-        for (int pallet1 = 1; pallet1 <= plan.getPalletCount(); pallet1++) {
+        // as planned: without the boxes carried over and the pallets added while loading (DT-75)
+        int pallets = plan.getPlacements().stream().mapToInt(Placement::plannedPalletSeq).max().orElse(0);
+        for (int pallet1 = 1; pallet1 <= pallets; pallet1++) {
+            int seq = pallet1;
             List<Spot> spots = new ArrayList<>();
-            for (Placement p : plan.placementsOn(pallet1).stream()
+            for (Placement p : plan.getPlacements().stream()
+                    .filter(p -> p.plannedPalletSeq() == seq)
                     .filter(p -> compared.contains(p.getBox().getId()))
                     .sorted(Comparator.comparing((Placement p) -> p.plannedPosition().getZ()).thenComparing(Placement::getSeq))
                     .toList()) {
@@ -111,7 +115,7 @@ public class ComparisonService {
         Set<Long> problems = new TreeSet<>(overlapping);
         problems.addAll(out);
         problems.addAll(over);
-        return new AsIs(plan.getPalletCount(), plan.getFillRatePct().doubleValue(), round(height), problems.size(),
+        return new AsIs(pallets, plan.getFillRatePct().doubleValue(), round(height), problems.size(),
                 overlapping.size(), out.size(), over.size(), List.copyOf(problems));
     }
 
