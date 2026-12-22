@@ -1,5 +1,10 @@
 package com.example.demo.comparison;
 
+import org.springframework.transaction.support.TransactionTemplate;
+import com.example.demo.domain.LoadJobStatus;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import com.example.demo.algorithm.AlgorithmClient;
 import com.example.demo.algorithm.AlgorithmDtos;
 import com.example.demo.domain.Destination;
@@ -34,6 +39,7 @@ class ComparisonTest {
     @Autowired MockMvcTester mvc;
     @Autowired DestinationRepository destinationRepository;
     @Autowired LoadJobRepository loadJobRepository;
+    @Autowired TransactionTemplate tx;
     @MockitoBean AlgorithmClient algorithmClient;
 
     @Test
@@ -81,6 +87,14 @@ class ComparisonTest {
         assertThat(comparison).bodyJson().extractingPath("$.toBe.unplacedCount").isEqualTo(0);
         assertThat(comparison).bodyJson().extractingPath("$.toBe.palletCount").isEqualTo(1);
         assertThat(comparison).bodyJson().extractingPath("$.toBe.fillRatePct").isEqualTo(40.0);
+
+        // completed: computed once, then answered from memory
+        tx.executeWithoutResult(s -> loadJobRepository.findById(jobId).orElseThrow().changeStatus(LoadJobStatus.COMPLETED));
+        clearInvocations(algorithmClient);
+        assertThat(mvc.get().uri("/api/v1/load-jobs/{id}/comparison", jobId).exchange()).hasStatusOk();
+        assertThat(mvc.get().uri("/api/v1/load-jobs/{id}/comparison", jobId).exchange()).hasStatusOk()
+                .bodyJson().extractingPath("$.toBe.fillRatePct").isEqualTo(40.0);
+        verify(algorithmClient, times(1)).plan(any());
     }
 
     private void measure(String trackingNo, double w) {

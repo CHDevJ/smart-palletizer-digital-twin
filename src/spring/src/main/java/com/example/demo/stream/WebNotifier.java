@@ -30,7 +30,7 @@ public class WebNotifier {
         this.stream = stream;
     }
 
-    record WebEvent(String name, Long destinationId, Object data) {
+    public record WebEvent(String name, Long destinationId, Object data) {
     }
 
     public record BufferUpdated(Long destinationId, long count, int capacity) {
