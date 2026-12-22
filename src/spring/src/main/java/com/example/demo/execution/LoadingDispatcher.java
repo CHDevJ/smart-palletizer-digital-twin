@@ -15,15 +15,19 @@ import com.example.demo.domain.LoadJobStatus;
 import com.example.demo.domain.PalletType;
 import com.example.demo.domain.Placement;
 import com.example.demo.domain.StepResult;
+import com.example.demo.domain.Vec3Cm;
 import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.example.demo.unreal.UnrealNotifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -48,21 +52,31 @@ public class LoadingDispatcher {
     private static final BigDecimal TOUCH_CM = new BigDecimal("0.05");
     /** Below this share of its footprint on boxes that are still there, a box is re-planned (algorithm's lowest limit). */
     private static final double MIN_SUPPORT = 0.6;
+    /** Beyond this difference on any side a measured box no longer fits its spot (vision's SIZE_LIMIT_CM). */
+    private static final BigDecimal REPLAN_OVER_CM = BigDecimal.ONE;
 
     private final ExecutionRepository executionRepository;
     private final LoadJobRepository loadJobRepository;
     private final UnrealNotifier notifier;
     private final AlgorithmClient algorithmClient;
     private final WebNotifier webNotifier;
+    private final ApplicationEventPublisher events;
 
-    /** A box was measured, rejected or excluded; the pallet it belongs to may move on. */
-    @Transactional
+    /**
+     * A box was measured, rejected or excluded; the pallet it belongs to may move on. That happens in moveOn after
+     * the caller's transaction commits (BoxUpdateListener), so a re-plan does not hold up its response (DT-71).
+     */
     public void boxUpdated(Box box) {
-        if (box.getLoadJob() == null) {
-            return;
+        if (box.getLoadJob() != null) {
+            events.publishEvent(new BoxUpdatedEvent(box.getLoadJob().getId()));
         }
-        loadJobRepository.findWithLockById(box.getLoadJob().getId()); // same lock as Unreal reports
-        current(box.getLoadJob().getId()).ifPresent(this::advance);
+    }
+
+    /** New transaction: it runs right after another one committed, possibly on the same thread. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void moveOn(long loadJobId) {
+        loadJobRepository.findWithLockById(loadJobId); // same lock as Unreal reports
+        current(loadJobId).ifPresent(this::advance);
     }
 
     /** The pallet being loaded: the first one that is not finished. */
@@ -97,12 +111,15 @@ public class LoadingDispatcher {
     /**
      * A rejected or failed box leaves a hole, and boxes planned on top of it lose their support.
      * Those are re-planned around every box that keeps its spot (placed, or planned and still coming),
-     * in the plan's mode. What the algorithm cannot fit is recorded as SKIPPED (not loaded).
-     * shortcut: the algorithm is called inside the transaction that holds the load job lock (about a second).
+     * in the plan's mode. What does not fit goes to a later pallet of the plan, or a new one (DT-75); only a box
+     * that fits no pallet, or that is left when the algorithm fails, is recorded as SKIPPED (not loaded).
+     * shortcut: the algorithm is called inside the transaction that holds the load job lock, once per pallet tried;
+     * move the calls out of it if they get slow again (DT-74).
      */
     private void handleHoles(Execution e) {
         Set<Integer> reported = reportedSeqs(e);
         List<Placement> placements = e.placements();
+        Set<Placement> resized = applyMeasuredSizes(placements, reported);
         Set<Placement> out = new HashSet<>();
         List<Placement> stranded = new ArrayList<>();
         for (Placement p : placements.stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
@@ -111,6 +128,8 @@ public class LoadingDispatcher {
                 if (!reported.contains(p.getSeq())) {
                     skip(e, p, "BOX_" + p.getBox().getStatus().name());
                 }
+            } else if (resized.contains(p)) {
+                stranded.add(p);
             } else if (!reported.contains(p.getSeq()) && p.getPosition().getZ().signum() > 0
                     && supportRatio(p, supporters(p, placements).stream()
                     .filter(s -> !out.contains(s) && !stranded.contains(s)).toList()) < MIN_SUPPORT) {
@@ -120,28 +139,137 @@ public class LoadingDispatcher {
         if (stranded.isEmpty()) {
             return;
         }
-        List<AlgorithmDtos.FixedBox> fixed = placements.stream()
-                .filter(p -> !out.contains(p) && !stranded.contains(p)).map(PlanMapper::toFixed).toList();
+        List<Placement> left = new ArrayList<>(stranded);
+        try {
+            moveOnto(e.getPalletSeq(), left, findSpots(e, left,
+                    placements.stream().filter(p -> !out.contains(p) && !stranded.contains(p)).toList()));
+            carryOver(e, left);
+        } catch (AlgorithmException ex) {
+            log.warn("Re-plan of execution {} failed ({}), skipping {} boxes", e.getId(), ex.getCode(), left.size());
+        }
+        for (Placement p : left) {
+            skip(e, p, "NO_SUPPORT");
+            p.getBox().markFailed();
+        }
+    }
+
+    /** Puts boxes that no longer fit their pallet on the job's later pallets, then on new ones (DT-75). */
+    private void carryOver(Execution e, List<Placement> left) {
+        for (Execution later : executionRepository.findByLoadJobIdOrderByPalletSeqAsc(e.getLoadJob().getId())) {
+            if (later.getPalletSeq() > e.getPalletSeq() && !left.isEmpty()) {
+                moveOnto(later.getPalletSeq(), left, findSpots(e, left,
+                        later.placements().stream().filter(p -> !isOut(p)).toList()));
+            }
+        }
+        while (!left.isEmpty()) {
+            Map<Long, AlgorithmDtos.Placement> spots = findSpots(e, left, List.of());
+            if (spots.isEmpty()) {
+                return; // too big for any pallet
+            }
+            LocalDate today = LocalDate.now();
+            int seq = e.getPlan().addPallet();
+            int number = executionRepository.lastPalletNumber(
+                    Execution.palletIdPrefix(today, e.getLoadJob().getDestination().getCode())) + 1;
+            executionRepository.save(new Execution(e.getLoadJob(), e.getPlan(), seq, today, number - seq));
+            moveOnto(seq, left, spots);
+        }
+    }
+
+    /** Spots for the boxes around the ones that keep theirs, by box id; a box that does not fit is missing. */
+    private Map<Long, AlgorithmDtos.Placement> findSpots(Execution e, List<Placement> boxes, List<Placement> keep) {
         PalletType pallet = e.getLoadJob().getPalletType();
         Map<Long, AlgorithmDtos.Placement> spots = new HashMap<>();
         try {
-            AlgorithmDtos.Plan replanned = algorithmClient.plan(new AlgorithmDtos.PlanRequest(e.getLoadJob().getId(),
+            algorithmClient.plan(new AlgorithmDtos.PlanRequest(e.getLoadJob().getId(),
                     new AlgorithmDtos.Pallet(pallet.getLengthCm(), pallet.getWidthCm(), pallet.getMaxStackHeightCm()),
-                    stranded.stream().map(p -> PlanMapper.toBoxIn(p.getBox())).toList(),
-                    List.of(e.getPlan().getStrategy().algorithmMode()), fixed)).plans().get(0);
-            replanned.placements().forEach(p -> spots.put(p.boxId(), p));
+                    boxes.stream().map(p -> PlanMapper.toBoxIn(p.getBox())).toList(),
+                    List.of(e.getPlan().getStrategy().algorithmMode()),
+                    keep.stream().map(PlanMapper::toFixed).toList()))
+                    .plans().get(0).placements().forEach(p -> spots.put(p.boxId(), p));
         } catch (AlgorithmException ex) {
-            log.warn("Re-plan of execution {} failed ({}), skipping {} boxes", e.getId(), ex.getCode(), stranded.size());
-        }
-        for (Placement p : stranded) {
-            AlgorithmDtos.Placement spot = spots.get(p.getBox().getId());
-            if (spot == null) {
-                skip(e, p, "NO_SUPPORT");
-                p.getBox().markFailed();
-            } else {
-                PlanMapper.moveTo(p, spot);
+            if (!"PLAN_INFEASIBLE".equals(ex.getCode())) { // that one only means none of them fits
+                throw ex;
             }
         }
+        return spots;
+    }
+
+    /** Moves the boxes that got a spot there and takes them off the list. */
+    private static void moveOnto(int palletSeq, List<Placement> left, Map<Long, AlgorithmDtos.Placement> spots) {
+        left.removeIf(p -> {
+            AlgorithmDtos.Placement spot = spots.get(p.getBox().getId());
+            if (spot == null) {
+                return false;
+            }
+            p.carryTo(palletSeq);
+            PlanMapper.moveTo(p, spot);
+            return true;
+        });
+    }
+
+    /**
+     * Boxes measured OK go on with their measured size, not the QR size the plan was made with (DT-64).
+     * Up to REPLAN_OVER_CM off on every side a box keeps its spot (the 1 cm box gap takes it) and the boxes
+     * resting on it move up or down with its height. Further off, it is returned to be re-planned.
+     * shortcut: a box pushed up may end above the pallet's height limit by the sum of the differences under it.
+     */
+    private Set<Placement> applyMeasuredSizes(List<Placement> placements, Set<Integer> reported) {
+        Map<Placement, List<Placement>> restsOn = new HashMap<>();
+        placements.stream().filter(p -> !reported.contains(p.getSeq()))
+                .forEach(p -> restsOn.put(p, supporters(p, placements)));
+        Set<Placement> resized = new HashSet<>();
+        boolean changed = false;
+        for (Placement p : restsOn.keySet()) {
+            Vec3Cm measured = measuredSize(p);
+            if (measured == null || sameSize(measured, p.getSize())) {
+                continue;
+            }
+            if (maxDiff(measured, p.getSize()).compareTo(REPLAN_OVER_CM) > 0) {
+                resized.add(p);
+            } else {
+                p.resize(measured, p.getPosition().getZ());
+                changed = true;
+            }
+        }
+        if (changed) { // lowest first, so a box rests on the new tops under it
+            for (Placement p : restsOn.keySet().stream().sorted(Comparator.comparing(p -> p.getPosition().getZ())).toList()) {
+                List<BigDecimal> tops = restsOn.get(p).stream()
+                        .map(s -> s.getPosition().getZ().add(s.getSize().getZ())).sorted().toList();
+                if (tops.isEmpty() || resized.contains(p)) {
+                    continue;
+                }
+                if (tops.get(tops.size() - 1).subtract(tops.get(0)).compareTo(TOUCH_CM) >= 0) {
+                    resized.add(p); // its supports no longer share one height: it would rest on only some of them
+                } else {
+                    p.resize(p.getSize(), tops.get(tops.size() - 1));
+                }
+            }
+        }
+        return resized;
+    }
+
+    /**
+     * Measured size along the placement's x/y/z, long side along the planned long side (vision reports the long
+     * side first, QR info need not); null until measured OK.
+     */
+    private static Vec3Cm measuredSize(Placement p) {
+        Box box = p.getBox();
+        if (box.getStatus() != BoxStatus.BUFFERED || box.getMeasured() == null) {
+            return null;
+        }
+        var m = box.getMeasured();
+        BigDecimal longSide = m.getW().max(m.getD()), shortSide = m.getW().min(m.getD());
+        return p.getSize().getX().compareTo(p.getSize().getY()) >= 0
+                ? new Vec3Cm(longSide, shortSide, m.getH()) : new Vec3Cm(shortSide, longSide, m.getH());
+    }
+
+    private static boolean sameSize(Vec3Cm a, Vec3Cm b) {
+        return maxDiff(a, b).signum() == 0;
+    }
+
+    private static BigDecimal maxDiff(Vec3Cm a, Vec3Cm b) {
+        return a.getX().subtract(b.getX()).abs().max(a.getY().subtract(b.getY()).abs())
+                .max(a.getZ().subtract(b.getZ()).abs());
     }
 
     /** Not coming onto the pallet any more. */
@@ -181,12 +309,18 @@ public class LoadingDispatcher {
         webNotifier.palletCompleted(e, next.orElse(null));
     }
 
-    /** Unreal swapped the full pallet; hand it the next one. */
+    /**
+     * Unreal swapped the full pallet; hand it the next one. After a job's last pallet that is the line's next
+     * confirmed job, whose assign Unreal refused with ROBOT_BUSY when it was confirmed.
+     */
     public void palletSwapped(Execution finished) {
+        Long destinationId = finished.getLoadJob().getDestination().getId();
         executionRepository.findByLoadJobIdOrderByPalletSeqAsc(finished.getLoadJob().getId()).stream()
                 .filter(x -> x.getPalletSeq() == finished.getPalletSeq() + 1)
-                .filter(x -> x.getStatus() == ExecutionStatus.READY)
                 .findFirst()
+                .or(() -> currentExecutions().stream()
+                        .filter(x -> x.getLoadJob().getDestination().getId().equals(destinationId)).findFirst())
+                .filter(x -> x.getStatus() == ExecutionStatus.READY)
                 .ifPresent(notifier::assignNext);
     }
 
@@ -220,10 +354,12 @@ public class LoadingDispatcher {
         return twiceDistance.compareTo(sizeA.add(sizeB).subtract(TOUCH_CM)) < 0;
     }
 
-    /** For hello: what Unreal needs again after reconnecting. */
+    /** The pallet each line's robot works on now, or gets next: one per destination, from the oldest job. */
     public List<Execution> currentExecutions() {
-        return executionRepository.findByStatusInOrderByIdAsc(List.of(ExecutionStatus.READY, ExecutionStatus.RUNNING))
+        Set<Long> lines = new HashSet<>();
+        return executionRepository.findByStatusInOrderByLoadJobConfirmedAtAscIdAsc(List.of(ExecutionStatus.READY, ExecutionStatus.RUNNING))
                 .stream().map(Execution::getLoadJob).map(LoadJob::getId).distinct()
-                .map(this::current).flatMap(Optional::stream).toList();
+                .map(this::current).flatMap(Optional::stream)
+                .filter(e -> lines.add(e.getLoadJob().getDestination().getId())).toList();
     }
 }

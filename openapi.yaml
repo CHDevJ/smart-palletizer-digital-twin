@@ -796,7 +796,7 @@ paths:
         - { name: to, in: query, required: false, description: 이 시각 전까지(미포함), schema: { type: string, format: date-time } }
         - { name: destinationId, in: query, required: false, description: 빼면 전체, schema: { type: integer } }
         - { name: type, in: query, required: false, description: "event 이름 하나, 예: `box.updated`", schema: { type: string } }
-        - { name: q, in: query, required: false, description: data JSON 안의 글자 검색(대소문자 무시). 예 운송장번호, `REJECTED`, schema: { type: string } }
+        - { name: q, in: query, required: false, description: 'data JSON 안의 글자 검색(대소문자 무시). 예 운송장번호, `REJECTED`', schema: { type: string } }
         - $ref: '#/components/parameters/Page'
         - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
       responses:
@@ -1073,7 +1073,7 @@ components:
         stackHeightCm: { type: number, example: 100.0 }
         layerCount: { type: integer, nullable: true, example: 4 }
         centerOfGravityCm: { allOf: [ { $ref: '#/components/schemas/Vec3Cm' } ], nullable: true }
-        palletCount: { type: integer, description: 이 안에 필요한 팔레트 수. 확정하면 팔레트마다 실행이 하나씩 생김 (DT-34) }
+        palletCount: { type: integer, description: 이 안에 필요한 팔레트 수. 확정하면 팔레트마다 실행이 하나씩 생김 (DT-34). 적재 중 자리를 못 찾은 상자가 있으면 늘어날 수 있음 (DT-75) }
     ControlState:
       type: object
       required: [paused, speed, unrealConnected]
@@ -1118,7 +1118,7 @@ components:
         destinationId: { type: integer, example: 3 }
         status: { $ref: '#/components/schemas/ExecutionStatus' }
         robotId: { type: string, nullable: true, example: robot-03 }
-        palletId: { type: string, nullable: true, description: '확정할 때 백엔드가 팔레트마다 만듦. PLT-yyyyMMdd-{도착지}-{팔레트 순번 2자리}', example: PLT-20261215-C-01 }
+        palletId: { type: string, nullable: true, description: '확정할 때 백엔드가 팔레트마다 만듦. PLT-yyyyMMdd-{도착지}-{그 도착지의 그날 팔레트 번호 2자리}. 같은 날 두 번째 적재 작업은 앞 작업 다음 번호부터(DT-61)', example: PLT-20261215-C-01 }
         progress:
           type: object
           required: [done, failed, total]

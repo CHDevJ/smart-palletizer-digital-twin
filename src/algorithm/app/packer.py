@@ -16,6 +16,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
+
 from .schemas import BoxIn, FixedBox, Handling, Metrics, Pallet, Placement, Plan, PlanMode
 
 EPS = 1e-6
@@ -97,13 +99,6 @@ def boxes_below(p: Placed, placed: Sequence[Placed]) -> List[Placed]:
         return []
     return [o for o in placed if o is not p and abs(o.top - p.z) < EPS
             and footprint_overlap(p.x, p.y, p.w, p.l, o) > EPS]
-
-
-def support_ratio(x, y, w, l, z, below: Sequence[Placed]) -> float:
-    if z < EPS:
-        return 1.0
-    area = sum(footprint_overlap(x, y, w, l, o) for o in below)
-    return min(1.0, area / (w * l))
 
 
 def real_support_ratio(p: Placed, below: Sequence[Placed]) -> float:
@@ -222,15 +217,6 @@ HEURISTICS: Dict[PlanMode, HeuristicConfig] = {
 }
 
 
-def _drop(x, y, w, l, placed: Sequence[Placed]) -> Tuple[float, List[Placed]]:
-    """Return resting z for a footprint and the boxes it rests on."""
-    under = [o for o in placed if footprint_overlap(x, y, w, l, o) > EPS]
-    if not under:
-        return 0.0, []
-    z = max(o.top for o in under)
-    return z, [o for o in under if abs(o.top - z) < EPS]
-
-
 def _candidates(placed: Sequence[Placed], w: float, l: float, pallet: Pallet) -> Tuple[List[float], List[float]]:
     # Corners of placed boxes, plus spots that line a box's far edge up with
     # a placed box or the pallet edge (needed for full support on top).
@@ -244,30 +230,36 @@ def _candidates(placed: Sequence[Placed], w: float, l: float, pallet: Pallet) ->
 
 def _best_position(box: BoxIn, placed: Sequence[Placed], pallet: Pallet, cfg: HeuristicConfig,
                    min_support: float, gap: float) -> Optional[Placed]:
-    """`pallet` is already grown by `gap`; footprints get the same gap added."""
+    """`pallet` is already grown by `gap`; footprints get the same gap added.
+
+    All candidate spots are checked at once with numpy: measured sizes differ per box, so there can be
+    hundreds of thousands of spots in one re-plan (DT-74).
+    """
     max_h = max_height(pallet)
+    ox0, ox1, oy0, oy1, top = np.array([(o.x, o.x + o.w, o.y, o.y + o.l, o.top) for o in placed]).reshape(-1, 5).T
+    too_fragile = np.array([not fragile_ok(box, [o]) for o in placed], dtype=bool)
     best: Optional[Tuple[tuple, Placed]] = None
     for rot, (rw, rl) in ((0, (box.w, box.l)), (1, (box.l, box.w))):
         if rot == 1 and abs(box.w - box.l) < EPS:
             continue
         w, l = rw + gap, rl + gap
         xs, ys = _candidates(placed, w, l, pallet)
-        for x in xs:
-            if x + w > pallet.length + EPS:
-                continue
-            for y in ys:
-                if y + l > pallet.width + EPS:
-                    continue
-                z, below = _drop(x, y, w, l, placed)
-                if z + box.h > max_h + EPS:
-                    continue
-                if support_ratio(x, y, w, l, z, below) < min_support - EPS:
-                    continue
-                if not fragile_ok(box, below):
-                    continue
-                key = cfg.score(x, y, z, w, l, box.h, pallet) + (rot,)
-                if best is None or key < best[0]:
-                    best = (key, Placed(box, x, y, z, w, l, box.h, rot, rw, rl, box.h))
+        x = np.array([v for v in xs if v + w <= pallet.length + EPS])[:, None]
+        y = np.array([v for v in ys if v + l <= pallet.width + EPS])[:, None]
+        # Footprint overlap of spot (i, j) with placed box k, then the height the box comes to rest at.
+        dx = np.maximum(0.0, np.minimum(x + w, ox1) - np.maximum(x, ox0))
+        dy = np.maximum(0.0, np.minimum(y + l, oy1) - np.maximum(y, oy0))
+        area = dx[:, None, :] * dy[None, :, :]
+        under = area > EPS
+        z = np.where(under, top, 0.0).max(axis=2, initial=0.0)
+        below = under & (np.abs(top - z[:, :, None]) < EPS)
+        support = np.where(z < EPS, 1.0, (area * below).sum(axis=2) / (w * l))
+        ok = (z + box.h <= max_h + EPS) & (support >= min_support - EPS) & ~(below & too_fragile).any(axis=2)
+        for i, j in np.argwhere(ok):
+            px, py, pz = float(x[i, 0]), float(y[j, 0]), float(z[i, j])
+            key = cfg.score(px, py, pz, w, l, box.h, pallet) + (rot,)
+            if best is None or key < best[0]:
+                best = (key, Placed(box, px, py, pz, w, l, box.h, rot, rw, rl, box.h))
     return best[1] if best else None
 
 

@@ -1,5 +1,7 @@
 package com.example.demo.domain;
 
+import java.math.BigDecimal;
+
 import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
@@ -58,6 +60,26 @@ public class Placement {
     @AttributeOverride(name = "z", column = @Column(name = "pos_z", nullable = false, precision = 5, scale = 1))
     private Vec3Cm position;
 
+    /**
+     * Size and spot as the plan made them, before re-plans (DT-34) and measured sizes (DT-64) moved the box;
+     * the as-is comparison (DT-41) needs them. Null on rows saved before 12-22: then size/position were never changed.
+     */
+    @Embedded
+    @AttributeOverride(name = "x", column = @Column(name = "planned_size_x", precision = 5, scale = 1))
+    @AttributeOverride(name = "y", column = @Column(name = "planned_size_y", precision = 5, scale = 1))
+    @AttributeOverride(name = "z", column = @Column(name = "planned_size_z", precision = 5, scale = 1))
+    private Vec3Cm plannedSize;
+
+    @Embedded
+    @AttributeOverride(name = "x", column = @Column(name = "planned_pos_x", precision = 5, scale = 1))
+    @AttributeOverride(name = "y", column = @Column(name = "planned_pos_y", precision = 5, scale = 1))
+    @AttributeOverride(name = "z", column = @Column(name = "planned_pos_z", precision = 5, scale = 1))
+    private Vec3Cm plannedPosition;
+
+    /** Pallet the plan put the box on, before it was carried over (DT-75). Null on rows saved before 12-22 until carried over. */
+    @Column(name = "planned_pallet_seq")
+    private Integer plannedPalletSeq;
+
     /** 0 or 90. */
     @Column(name = "yaw_deg", nullable = false)
     private int yawDeg;
@@ -70,11 +92,38 @@ public class Placement {
         }
         this.seq = seq;
         this.palletSeq = palletSeq;
+        this.plannedPalletSeq = palletSeq;
         this.box = box;
         this.size = size;
         this.position = position;
+        this.plannedSize = size;
+        this.plannedPosition = position;
         this.yawDeg = yawDeg;
         this.layer = layer;
+    }
+
+    public Vec3Cm plannedSize() {
+        return plannedSize == null ? size : plannedSize;
+    }
+
+    public Vec3Cm plannedPosition() {
+        return plannedPosition == null ? position : plannedPosition;
+    }
+
+    public int plannedPalletSeq() {
+        return plannedPalletSeq == null ? palletSeq : plannedPalletSeq;
+    }
+
+    /** No room left on its pallet while loading: the box goes on a later one (DT-75). It keeps its seq. */
+    public void carryTo(int palletSeq) {
+        this.plannedPalletSeq = plannedPalletSeq(); // older rows have none yet
+        this.palletSeq = palletSeq;
+    }
+
+    /** The box was measured a little off its planned size, or a box under it was (DT-64): same spot, same layer. */
+    public void resize(Vec3Cm size, BigDecimal z) {
+        this.size = size;
+        this.position = new Vec3Cm(position.getX(), position.getY(), z);
     }
 
     /** Re-planned spot after a box under it dropped out (DT-34). Layer is unknown until counted again. */

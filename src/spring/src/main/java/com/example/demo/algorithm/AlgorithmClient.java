@@ -25,7 +25,9 @@ public class AlgorithmClient {
 
     public AlgorithmClient(@Value("${algorithm.base-url:http://localhost:8000}") String baseUrl,
                            @Value("${algorithm.timeout:30s}") Duration timeout) {
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        // HTTP/1.1: the default HTTP/2 adds an h2c upgrade header and uvicorn then drops the body (DT-67)
+        HttpClient httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(5)).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(timeout);
         this.restClient = RestClient.builder()

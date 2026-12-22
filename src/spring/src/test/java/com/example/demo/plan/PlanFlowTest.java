@@ -60,7 +60,7 @@ public class PlanFlowTest {
         assertThat(detail).hasStatusOk();
         assertThat(detail).bodyJson().extractingPath("$.placements.length()").isEqualTo(12);
         assertThat(detail).bodyJson().extractingPath("$.placements[0].seq").isEqualTo(1);
-        assertThat(detail).bodyJson().extractingPath("$.placements[0].positionCm.x").isEqualTo(5.0);
+        assertThat(detail).bodyJson().extractingPath("$.placements[0].positionCm.x").isEqualTo(15.0);
         assertThat(detail).bodyJson().extractingPath("$.placements[10].seq").isEqualTo(11);
         assertThat(detail).bodyJson().extractingPath("$.placements[10].palletSeq").isEqualTo(2);
 
@@ -173,7 +173,7 @@ public class PlanFlowTest {
                 .content("{\"items\":[" + items + "]}").exchange();
     }
 
-    /** One plan per requested mode; at most 10 boxes per pallet in a 10cm grid, the rest unplaced. */
+    /** One plan per requested mode; at most 10 boxes per pallet on a 10cm grid with their own size, the rest unplaced. */
     public static AlgorithmDtos.PlanResponse fakeResponse(PlanRequest request) {
         List<AlgorithmDtos.Plan> plans = new ArrayList<>();
         for (String mode : request.modes()) {
@@ -187,7 +187,7 @@ public class PlanFlowTest {
                 }
                 int i = order - 1;
                 placements.add(new AlgorithmDtos.Placement(order++, box.boxId(),
-                        (i % 5) * 10, (i / 5) * 10, 0, 10, 10, 10, 0));
+                        (i % 5) * 10, (i / 5) * 10, 0, box.w().doubleValue(), box.l().doubleValue(), box.h().doubleValue(), 0));
             }
             plans.add(new AlgorithmDtos.Plan(mode, placements, unplaced,
                     new AlgorithmDtos.Metrics(0.5, 10.0, 1.0, 0.1, 85), !unplaced.isEmpty()));

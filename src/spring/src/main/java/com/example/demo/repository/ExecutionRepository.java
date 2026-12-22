@@ -16,7 +16,16 @@ public interface ExecutionRepository extends JpaRepository<Execution, Long> {
 
     List<Execution> findByLoadJobIdOrderByPalletSeqAsc(Long loadJobId);
 
-    List<Execution> findByStatusInOrderByIdAsc(Collection<ExecutionStatus> statuses);
+    Optional<Execution> findTopByPalletIdStartingWithOrderByPalletIdDesc(String prefix);
+
+    /** Highest pallet number under this ID prefix ({@link Execution#palletIdPrefix}), 0 when there is none. */
+    default int lastPalletNumber(String prefix) {
+        return findTopByPalletIdStartingWithOrderByPalletIdDesc(prefix)
+                .map(e -> Integer.parseInt(e.getPalletId().substring(prefix.length()))).orElse(0);
+    }
+
+    /** Not by id: a pallet added while loading (DT-75) has a higher id than those of jobs confirmed later. */
+    List<Execution> findByStatusInOrderByLoadJobConfirmedAtAscIdAsc(Collection<ExecutionStatus> statuses);
 
     @Query("select e.loadJob.id from Execution e where e.id = :id")
     Optional<Long> findLoadJobIdById(@Param("id") Long id);

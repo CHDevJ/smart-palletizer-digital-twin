@@ -97,11 +97,15 @@ public class ComparisonService {
         Set<Long> compared = new TreeSet<>(boxes.stream().map(Box::getId).toList());
         Set<Long> overlapping = new TreeSet<>(), out = new TreeSet<>(), over = new TreeSet<>();
         double height = 0;
-        for (int pallet1 = 1; pallet1 <= plan.getPalletCount(); pallet1++) {
+        // as planned: without the boxes carried over and the pallets added while loading (DT-75)
+        int pallets = plan.getPlacements().stream().mapToInt(Placement::plannedPalletSeq).max().orElse(0);
+        for (int pallet1 = 1; pallet1 <= pallets; pallet1++) {
+            int seq = pallet1;
             List<Spot> spots = new ArrayList<>();
-            for (Placement p : plan.placementsOn(pallet1).stream()
+            for (Placement p : plan.getPlacements().stream()
+                    .filter(p -> p.plannedPalletSeq() == seq)
                     .filter(p -> compared.contains(p.getBox().getId()))
-                    .sorted(Comparator.comparing((Placement p) -> p.getPosition().getZ()).thenComparing(Placement::getSeq))
+                    .sorted(Comparator.comparing((Placement p) -> p.plannedPosition().getZ()).thenComparing(Placement::getSeq))
                     .toList()) {
                 Spot s = measuredAt(p, spots);
                 spots.add(s);
@@ -127,7 +131,7 @@ public class ComparisonService {
         Set<Long> problems = new TreeSet<>(overlapping);
         problems.addAll(out);
         problems.addAll(over);
-        return new AsIs(plan.getPalletCount(), plan.getFillRatePct().doubleValue(), round(height), problems.size(),
+        return new AsIs(pallets, plan.getFillRatePct().doubleValue(), round(height), problems.size(),
                 overlapping.size(), out.size(), over.size(), List.copyOf(problems));
     }
 
@@ -139,13 +143,13 @@ public class ComparisonService {
         var m = p.getBox().getMeasured();
         double longSide = Math.max(m.getW().doubleValue(), m.getD().doubleValue());
         double shortSide = Math.min(m.getW().doubleValue(), m.getD().doubleValue());
-        boolean longAlongX = p.getSize().getX().compareTo(p.getSize().getY()) >= 0;
+        boolean longAlongX = p.plannedSize().getX().compareTo(p.plannedSize().getY()) >= 0;
         double sx = longAlongX ? longSide : shortSide, sy = longAlongX ? shortSide : longSide;
-        double cx = p.getPosition().getX().doubleValue(), cy = p.getPosition().getY().doubleValue();
+        double cx = p.plannedPosition().getX().doubleValue(), cy = p.plannedPosition().getY().doubleValue();
         double x0 = cx - sx / 2, x1 = cx + sx / 2, y0 = cy - sy / 2, y1 = cy + sy / 2;
-        double plannedZ = p.getPosition().getZ().doubleValue();
+        double plannedZ = p.plannedPosition().getZ().doubleValue();
         double z0 = below.stream()
-                .filter(s -> s.placement().getPosition().getZ().doubleValue() < plannedZ - EPS)
+                .filter(s -> s.placement().plannedPosition().getZ().doubleValue() < plannedZ - EPS)
                 .filter(s -> overlap(x0, x1, s.x0(), s.x1()) > EPS && overlap(y0, y1, s.y0(), s.y1()) > EPS)
                 .mapToDouble(Spot::top).max().orElse(0);
         return new Spot(p, x0, x1, y0, y1, z0, m.getH().doubleValue());

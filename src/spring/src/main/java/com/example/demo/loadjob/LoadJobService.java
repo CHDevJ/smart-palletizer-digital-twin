@@ -125,9 +125,14 @@ public class LoadJobService {
         }
         job.confirm(plan);
         LocalDate today = LocalDate.now();
+        // highest number, not a count: cancel deletes executions
+        // shortcut: text order is right up to 99 pallets per line a day, and two confirms for one destination at the
+        // same moment can still share IDs (the lock is per job); sort numerically / lock the destination if either happens
+        int lastToday = executionRepository.lastPalletNumber(
+                Execution.palletIdPrefix(today, job.getDestination().getCode()));
         List<Execution> executions = new ArrayList<>();
         for (int pallet = 1; pallet <= plan.getPalletCount(); pallet++) {
-            executions.add(executionRepository.save(new Execution(job, plan, pallet, today)));
+            executions.add(executionRepository.save(new Execution(job, plan, pallet, today, lastToday)));
         }
         unrealNotifier.confirmed(executions.get(0));
         webNotifier.planConfirmed(job, plan, executions);

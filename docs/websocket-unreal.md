@@ -24,7 +24,8 @@
 
 - 언리얼은 `step.assign`을 받은 상자만 집는다. 오는 순서대로 쌓지 않는다. 위 상자는 아래 상자가 놓일 때까지 서버가 보내지 않는다
 - 파레트를 끝내는 것은 서버다. 마지막 `step.result`(또는 불량 처리)로 모든 상자가 끝나면 서버가 실행을 `COMPLETED`로 바꾸고 `pallet.swap.request`를 보낸다
-- 불량(`REJECTED`)이나 로봇 실패(`FAILED`)로 빠진 상자 위의 상자는 서버가 남은 자리로 다시 계산한다. 옮겨진 상자는 `step.assign`에 새 좌표가 들어 있으므로, 언리얼은 `execution.assign`의 좌표 대신 **`step.assign`의 좌표를 쓴다**. 자리를 못 찾으면 그 상자는 `SKIPPED`(`NO_SUPPORT`)로 기록되고 지시가 가지 않는다
+- 불량(`REJECTED`)이나 로봇 실패(`FAILED`)로 빠진 상자 위의 상자는 서버가 남은 자리로 다시 계산한다. 옮겨진 상자는 `step.assign`에 새 좌표가 들어 있으므로, 언리얼은 `execution.assign`의 좌표 대신 **`step.assign`의 좌표를 쓴다**. 이 파레트에 자리가 없으면 상자는 뒤 파레트로 넘어간다(DT-75). `seq`는 그대로이고, 옮겨 간 파레트의 `execution.assign` `placements`에 들어 있다. 뒤 파레트에도 자리가 없으면 파레트가 하나 늘어난다: 마지막이던 파레트의 `pallet.swap.request`에 `nextPalletId`가 있고, 그 뒤 `execution.assign`의 `palletCount`가 `plan.preview` 때보다 크다. 추가된 파레트의 `palletId` 번호는 앞 파레트와 이어지지 않을 수 있다. 어느 파레트에도 못 놓는 상자만 `SKIPPED`(`NO_SUPPORT`)로 기록되고 지시가 가지 않는다
+- 측정 `OK`가 난 상자는 실측 크기로 간다(DT-64). 1.0cm 이하로 다르면 같은 자리에 `step.assign`의 `sizeCm`만 실측값이고, 그 위 상자의 `positionCm.z`는 실측 높이에 맞춰진다. 1.0cm 넘게 다르면 위와 같이 다시 계산한다
 
 ## 구현 상태 (2026-12-18, Jira DT-31·DT-34)
 - 구현: `box.spawn`, `plan.preview`, `plan.preview.clear`, `execution.assign`, `execution.cancel`, `step.assign`, `pallet.swap.request`, `control` 보내기. `hello`, `execution.started`, `step.result`, `execution.completed`, `pallet.swapped` 처리. 받은 메시지마다 `ack`
@@ -69,7 +70,7 @@
 | `box.spawn` | 백엔드 → 언리얼 | 상자 측정이 등록된 직후. 비전 라인에 상자를 띄움 |
 | `plan.preview` | 백엔드 → 언리얼 | 시뮬레이션으로 적재안 3개 계산이 끝났을 때. 비교 칸 CellA·CellB·CellC에 표시 |
 | `plan.preview.clear` | 백엔드 → 언리얼 | 확정이나 취소로 비교 화면을 닫을 때 |
-| `execution.assign` | 백엔드 → 언리얼 | 웹에서 적재안을 확정했을 때(파레트 1), `pallet.swapped`를 받았을 때(다음 파레트) |
+| `execution.assign` | 백엔드 → 언리얼 | 웹에서 적재안을 확정했을 때(파레트 1), `pallet.swapped`를 받았을 때(다음 파레트, 또는 같은 도착지에서 기다리던 다음 적재 작업의 파레트 1) |
 | `execution.cancel` | 백엔드 → 언리얼 | 시작 전 작업이 취소됐을 때 |
 | `execution.started` | 언리얼 → 백엔드 | 로봇이 첫 상자를 집기 직전 |
 | `step.assign` | 백엔드 → 언리얼 | 지금 놓을 상자 하나. 상자가 들어오거나 앞 상자의 `step.result`를 받았을 때 |
@@ -200,7 +201,7 @@
 
 `execution.assign`은 파레트 하나의 배치다. 실행 하나가 팔레트 하나이고, 적재안의 파레트가 N개면 실행도 N개다. `placements`에는 이 파레트의 상자만 들어 있다. `seq`는 적재안 전체에서 이어지는 번호다(파레트 2는 11번부터 시작할 수 있음). 배치를 받아도 바로 쌓지 않고 `step.assign`을 기다린다.
 
-`palletId`는 백엔드가 적재안을 확정할 때 파레트마다 만든다(DT-33, DT-34). 형식은 `PLT-yyyyMMdd-{도착지 코드}-{palletSeq 2자리}`이고 날짜는 확정한 날이다(예: `PLT-20261218-A-01`). 언리얼은 이 값을 `execution.started`와 `pallet.swapped`에 그대로 돌려준다.
+`palletId`는 백엔드가 적재안을 확정할 때 파레트마다 만든다(DT-33, DT-34). 형식은 `PLT-yyyyMMdd-{도착지 코드}-{그 도착지의 그날 파레트 번호 2자리}`이고 날짜는 확정한 날이다(예: `PLT-20261218-A-01`). 같은 날 같은 도착지의 두 번째 적재 작업은 앞 작업 다음 번호부터 받는다(DT-61). 그래서 번호가 `palletSeq`와 다를 수 있다. 언리얼은 이 값을 `execution.started`와 `pallet.swapped`에 그대로 돌려준다.
 
 ### step.assign (백엔드 → 언리얼)
 ```json
@@ -288,7 +289,7 @@
   "data": { "destinationId": 3, "removedPalletId": "PLT-20261215-C-01", "newPalletId": "PLT-20261215-C-02", "executionId": 301, "forkliftId": "forklift-01" }
 }
 ```
-`executionId`는 끝난 파레트의 실행이다. `removedPalletId`, `newPalletId`는 `pallet.swap.request`의 `palletId`, `nextPalletId`를 그대로 넣는다. 서버는 이걸 받으면 다음 파레트의 `execution.assign`을 보낸다.
+`executionId`는 끝난 파레트의 실행이다. `removedPalletId`, `newPalletId`는 `pallet.swap.request`의 `palletId`, `nextPalletId`를 그대로 넣는다. 서버는 이걸 받으면 다음 파레트의 `execution.assign`을 보낸다. 끝난 적재 작업의 마지막 파레트였다면, 같은 도착지에서 확정을 받고 기다리던 다음 적재 작업의 파레트 1을 보낸다(로봇이 바빠 확정 때 `ROBOT_BUSY`로 거절한 것, DT-60).
 
 ### control (백엔드 → 언리얼)
 ```json

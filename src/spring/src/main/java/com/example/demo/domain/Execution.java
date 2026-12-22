@@ -54,7 +54,7 @@ public class Execution {
     @Column(name = "pallet_seq", nullable = false)
     private int palletSeq;
 
-    /** Made by the server: PLT-yyyyMMdd-{destination}-{palletSeq 2 digits}. Unreal only echoes it back. */
+    /** Made by the server: PLT-yyyyMMdd-{destination}-{pallet number of that line's day, 2 digits}. Unreal only echoes it back. */
     @Column(name = "pallet_id", length = 30)
     private String palletId;
 
@@ -72,13 +72,18 @@ public class Execution {
     @OrderBy("seq ASC")
     private List<ExecutionStep> steps = new ArrayList<>();
 
-    public Execution(LoadJob loadJob, Plan plan, int palletSeq, LocalDate day) {
+    /** @param lastToday highest pallet number this destination already got today, so a second load job does not reuse -01 */
+    public Execution(LoadJob loadJob, Plan plan, int palletSeq, LocalDate day, int lastToday) {
         this.loadJob = loadJob;
         this.plan = plan;
         this.palletSeq = palletSeq;
-        this.palletId = "PLT-%s-%s-%02d".formatted(day.format(DateTimeFormatter.BASIC_ISO_DATE),
-                loadJob.getDestination().getCode(), palletSeq);
+        this.palletId = "%s%02d".formatted(palletIdPrefix(day, loadJob.getDestination().getCode()),
+                lastToday + palletSeq);
         this.status = ExecutionStatus.READY;
+    }
+
+    public static String palletIdPrefix(LocalDate day, String destinationCode) {
+        return "PLT-%s-%s-".formatted(day.format(DateTimeFormatter.BASIC_ISO_DATE), destinationCode);
     }
 
     public List<Placement> placements() {
