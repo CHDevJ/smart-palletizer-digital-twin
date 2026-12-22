@@ -17,7 +17,7 @@ import com.example.demo.repository.LoadJobRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -49,6 +51,11 @@ public class ComparisonService {
     public record Comparison(Long loadJobId, String strategy, int boxes, AsIs asIs, ToBe toBe) {
     }
 
+    /** Everything read from the database, so the algorithm runs without a transaction. */
+    private record Input(LoadJob job, List<Box> boxes, String strategy, boolean finished, AsIs asIs,
+                         AlgorithmDtos.PlanRequest measured) {
+    }
+
     private record Spot(Placement placement, double x0, double x1, double y0, double y1, double z0, double h) {
         double top() {
             return z0 + h;
@@ -60,20 +67,58 @@ public class ComparisonService {
      * shortcut: kept in memory, so the first request after a restart computes it again; store it if that matters.
      */
     private final Map<Long, Comparison> completed = new ConcurrentHashMap<>();
+    /** Being computed now, by what the algorithm is asked: the same boxes and sizes wait for the same result (DT-78). */
+    private final Map<AlgorithmDtos.PlanRequest, CompletableFuture<Comparison>> running = new ConcurrentHashMap<>();
     private final LoadJobRepository loadJobRepository;
     private final BoxRepository boxRepository;
     private final PlanningWorker planningWorker;
+    private final TransactionTemplate tx;
 
-    /** Calls the algorithm server, so it takes a few seconds. */
-    @Transactional(readOnly = true)
+    /** Calls the algorithm server, so it takes a minute or two; no database connection is held meanwhile. */
     public Comparison compare(long loadJobId) {
-        LoadJob job = loadJobRepository.findById(loadJobId)
-                .orElseThrow(() -> ApiException.notFound("LOAD_JOB_NOT_FOUND", "적재 작업을 찾을 수 없습니다.",
-                        Map.of("loadJobId", loadJobId)));
         Comparison cached = completed.get(loadJobId);
         if (cached != null) {
             return cached;
         }
+        Input in = tx.execute(status -> read(loadJobId));
+        CompletableFuture<Comparison> mine = new CompletableFuture<>();
+        CompletableFuture<Comparison> first = running.putIfAbsent(in.measured(), mine);
+        if (first != null) {
+            return keep(in, await(first));
+        }
+        try {
+            cached = completed.get(loadJobId); // the one before may have finished while this read the boxes
+            Comparison result = cached != null ? cached : keep(in,
+                    new Comparison(loadJobId, in.strategy(), in.boxes().size(), in.asIs(), toBe(in)));
+            mine.complete(result);
+            return result;
+        } catch (Throwable e) {
+            mine.completeExceptionally(e); // those waiting get the same error; the next request tries again
+            throw e;
+        } finally {
+            running.remove(in.measured());
+        }
+    }
+
+    private Comparison keep(Input in, Comparison result) {
+        if (in.finished()) {
+            completed.put(result.loadJobId(), result);
+        }
+        return result;
+    }
+
+    private static Comparison await(CompletableFuture<Comparison> first) {
+        try {
+            return first.join();
+        } catch (CompletionException e) {
+            throw e.getCause() instanceof RuntimeException cause ? cause : e;
+        }
+    }
+
+    private Input read(long loadJobId) {
+        LoadJob job = loadJobRepository.findById(loadJobId)
+                .orElseThrow(() -> ApiException.notFound("LOAD_JOB_NOT_FOUND", "적재 작업을 찾을 수 없습니다.",
+                        Map.of("loadJobId", loadJobId)));
         Plan plan = job.getConfirmedPlan();
         // rejected boxes are on neither side; boxes not measured yet cannot be compared
         List<Box> boxes = boxRepository.findByLoadJobIdOrderByIdAsc(loadJobId).stream()
@@ -82,12 +127,11 @@ public class ComparisonService {
             throw new ApiException(HttpStatus.CONFLICT, "COMPARISON_NOT_READY",
                     "확정된 안과 측정된 상자가 있어야 비교할 수 있습니다.", Map.of("loadJobId", loadJobId));
         }
-        Comparison result = new Comparison(loadJobId, plan.getStrategy().name(), boxes.size(), asIs(job, plan, boxes),
-                toBe(job, plan, boxes));
-        if (job.getStatus() == LoadJobStatus.COMPLETED) {
-            completed.put(loadJobId, result);
-        }
-        return result;
+        PalletType pallet = job.getPalletType();
+        return new Input(job, boxes, plan.getStrategy().name(), job.getStatus() == LoadJobStatus.COMPLETED,
+                asIs(job, plan, boxes), new AlgorithmDtos.PlanRequest(loadJobId,
+                new AlgorithmDtos.Pallet(pallet.getLengthCm(), pallet.getWidthCm(), pallet.getMaxStackHeightCm()),
+                boxes.stream().map(PlanMapper::toBoxIn).toList(), List.of(plan.getStrategy().algorithmMode())));
     }
 
     private static AsIs asIs(LoadJob job, Plan plan, List<Box> boxes) {
@@ -155,18 +199,15 @@ public class ComparisonService {
         return new Spot(p, x0, x1, y0, y1, z0, m.getH().doubleValue());
     }
 
-    private ToBe toBe(LoadJob job, Plan plan, List<Box> boxes) {
-        PalletType pallet = job.getPalletType();
-        AlgorithmDtos.PlanRequest request = new AlgorithmDtos.PlanRequest(job.getId(),
-                new AlgorithmDtos.Pallet(pallet.getLengthCm(), pallet.getWidthCm(), pallet.getMaxStackHeightCm()),
-                boxes.stream().map(PlanMapper::toBoxIn).toList(), List.of(plan.getStrategy().algorithmMode()));
+    private ToBe toBe(Input in) {
         try {
-            Plan measured = PlanMapper.toPlan(job, boxes, planningWorker.planAllPallets(request).get(0));
+            Plan measured = PlanMapper.toPlan(in.job(), in.boxes(),
+                    planningWorker.planAllPallets(in.measured()).get(0));
             return new ToBe(measured.getPalletCount(), measured.getPlacedCount(), measured.getUnplacedBoxIds().size(),
                     measured.getFillRatePct().doubleValue(), measured.getStackHeightCm().doubleValue());
         } catch (AlgorithmException e) {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, e.getCode(), "알고리즘 서버로 실측 계획을 만들지 못했습니다.",
-                    Map.of("loadJobId", job.getId()));
+                    Map.of("loadJobId", in.measured().loadJobId()));
         }
     }
 

@@ -12,6 +12,7 @@ import com.example.demo.plan.PlanFlowTest;
 import com.example.demo.repository.DestinationRepository;
 import com.example.demo.repository.LoadJobRepository;
 import com.jayway.jsonpath.JsonPath;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,6 +24,10 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -40,6 +45,7 @@ class ComparisonTest {
     @Autowired DestinationRepository destinationRepository;
     @Autowired LoadJobRepository loadJobRepository;
     @Autowired TransactionTemplate tx;
+    @Autowired HikariDataSource dataSource;
     @MockitoBean AlgorithmClient algorithmClient;
 
     @Test
@@ -97,10 +103,59 @@ class ComparisonTest {
         verify(algorithmClient, times(1)).plan(any());
     }
 
+    /** The result screen opens while the comparison is still being computed (DT-78). */
+    @Test
+    void requestsDuringTheComputationShareItAndHoldNoDbConnection() throws Exception {
+        CountDownLatch computing = new CountDownLatch(1), finish = new CountDownLatch(1);
+        AtomicInteger comparisonCalls = new AtomicInteger();
+        doAnswer(inv -> {
+            AlgorithmDtos.PlanRequest r = inv.getArgument(0);
+            if (r.modes().size() == 1) { // the comparison plans one mode, a simulation all three
+                comparisonCalls.incrementAndGet();
+                computing.countDown();
+                assertThat(finish.await(20, TimeUnit.SECONDS)).isTrue();
+            }
+            return new AlgorithmDtos.PlanResponse(r.loadJobId(), r.modes().stream().map(mode -> new AlgorithmDtos.Plan(mode,
+                    List.of(new AlgorithmDtos.Placement(1, r.boxes().get(0).boxId(), 0, 0, 0, 30, 20, 10, 0)),
+                    List.of(), new AlgorithmDtos.Metrics(0.4, 10.0, 1.0, 0.1, 80), false)).toList());
+        }).when(algorithmClient).plan(any());
+        Destination c1 = destinationRepository.save(new Destination("C2", "test C2", 10,
+                destinationRepository.findByCode("A").orElseThrow().getPalletType()));
+        long jobId = PlanFlowTest.plannedJob(mvc, loadJobRepository, c1.getId(), "C2", "7502", 1);
+        String plans = mvc.get().uri("/api/v1/load-jobs/{id}/plans", jobId).exchange().getResponse().getContentAsString();
+        assertThat(mvc.post().uri("/api/v1/load-jobs/{id}/confirm", jobId).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"planId\":" + JsonPath.read(plans, "$.items[0].planId") + "}").exchange()).hasStatusOk();
+        measure("C2", "750200000001", 30);
+        tx.executeWithoutResult(s -> loadJobRepository.findById(jobId).orElseThrow().changeStatus(LoadJobStatus.COMPLETED));
+
+        List<CompletableFuture<MvcTestResult>> requests = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            requests.add(CompletableFuture.supplyAsync(
+                    () -> mvc.get().uri("/api/v1/load-jobs/{id}/comparison", jobId).exchange()));
+        }
+        int held;
+        try {
+            assertThat(computing.await(10, TimeUnit.SECONDS)).isTrue();
+            Thread.sleep(500); // the other two are waiting by now
+            held = dataSource.getHikariPoolMXBean().getActiveConnections();
+        } finally {
+            finish.countDown();
+        }
+        for (CompletableFuture<MvcTestResult> r : requests) {
+            assertThat(r.get(20, TimeUnit.SECONDS)).hasStatusOk().bodyJson().extractingPath("$.toBe.fillRatePct").isEqualTo(40.0);
+        }
+        assertThat(comparisonCalls.get()).isEqualTo(1);
+        assertThat(held).isZero();
+    }
+
     private void measure(String trackingNo, double w) {
+        measure("C1", trackingNo, w);
+    }
+
+    private void measure(String destinationCode, String trackingNo, double w) {
         assertThat(mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON).content("""
-                {"trackingNo":"%s","destinationCode":"C1","nominalCm":{"w":30,"d":20,"h":10},
+                {"trackingNo":"%s","destinationCode":"%s","nominalCm":{"w":30,"d":20,"h":10},
                  "measuredCm":{"w":%s,"d":20,"h":10},"status":"OK","measuredAt":"2026-12-18T10:00:00+09:00"}"""
-                .formatted(trackingNo, w)).exchange()).hasStatus(201);
+                .formatted(trackingNo, destinationCode, w)).exchange()).hasStatus(201);
     }
 }
