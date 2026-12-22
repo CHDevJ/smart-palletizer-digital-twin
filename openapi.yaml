@@ -1118,7 +1118,7 @@ components:
         destinationId: { type: integer, example: 3 }
         status: { $ref: '#/components/schemas/ExecutionStatus' }
         robotId: { type: string, nullable: true, example: robot-03 }
-        palletId: { type: string, nullable: true, description: '확정할 때 백엔드가 팔레트마다 만듦. PLT-yyyyMMdd-{도착지}-{팔레트 순번 2자리}', example: PLT-20261215-C-01 }
+        palletId: { type: string, nullable: true, description: '확정할 때 백엔드가 팔레트마다 만듦. PLT-yyyyMMdd-{도착지}-{그 도착지의 그날 팔레트 번호 2자리}. 같은 날 두 번째 적재 작업은 앞 작업 다음 번호부터(DT-61)', example: PLT-20261215-C-01 }
         progress:
           type: object
           required: [done, failed, total]
