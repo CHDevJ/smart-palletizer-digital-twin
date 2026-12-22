@@ -200,7 +200,7 @@
 
 `execution.assign`은 파레트 하나의 배치다. 실행 하나가 팔레트 하나이고, 적재안의 파레트가 N개면 실행도 N개다. `placements`에는 이 파레트의 상자만 들어 있다. `seq`는 적재안 전체에서 이어지는 번호다(파레트 2는 11번부터 시작할 수 있음). 배치를 받아도 바로 쌓지 않고 `step.assign`을 기다린다.
 
-`palletId`는 백엔드가 적재안을 확정할 때 파레트마다 만든다(DT-33, DT-34). 형식은 `PLT-yyyyMMdd-{도착지 코드}-{palletSeq 2자리}`이고 날짜는 확정한 날이다(예: `PLT-20261218-A-01`). 언리얼은 이 값을 `execution.started`와 `pallet.swapped`에 그대로 돌려준다.
+`palletId`는 백엔드가 적재안을 확정할 때 파레트마다 만든다(DT-33, DT-34). 형식은 `PLT-yyyyMMdd-{도착지 코드}-{그 도착지의 그날 파레트 번호 2자리}`이고 날짜는 확정한 날이다(예: `PLT-20261218-A-01`). 같은 날 같은 도착지의 두 번째 적재 작업은 앞 작업 다음 번호부터 받는다(DT-61). 그래서 번호가 `palletSeq`와 다를 수 있다. 언리얼은 이 값을 `execution.started`와 `pallet.swapped`에 그대로 돌려준다.
 
 ### step.assign (백엔드 → 언리얼)
 ```json

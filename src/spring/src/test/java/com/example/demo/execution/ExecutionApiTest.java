@@ -94,7 +94,7 @@ class ExecutionApiTest {
         }
         planRepository.save(plan);
         job.confirm(plan);
-        Execution execution = new Execution(job, plan, 1, java.time.LocalDate.now());
+        Execution execution = new Execution(job, plan, 1, java.time.LocalDate.now(), 0);
         if (started) {
             execution.start("robot-01");
             execution.addStep(ExecutionStep.builder().seq(1).box(boxes[0]).result(StepResult.PLACED)
