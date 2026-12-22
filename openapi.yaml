@@ -796,7 +796,7 @@ paths:
         - { name: to, in: query, required: false, description: 이 시각 전까지(미포함), schema: { type: string, format: date-time } }
         - { name: destinationId, in: query, required: false, description: 빼면 전체, schema: { type: integer } }
         - { name: type, in: query, required: false, description: "event 이름 하나, 예: `box.updated`", schema: { type: string } }
-        - { name: q, in: query, required: false, description: data JSON 안의 글자 검색(대소문자 무시). 예 운송장번호, `REJECTED`, schema: { type: string } }
+        - { name: q, in: query, required: false, description: 'data JSON 안의 글자 검색(대소문자 무시). 예 운송장번호, `REJECTED`', schema: { type: string } }
         - $ref: '#/components/parameters/Page'
         - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
       responses:
