@@ -525,6 +525,43 @@ paths:
             image/png:
               schema: { type: string, format: binary }
         '404': { $ref: '#/components/responses/NotFound' }
+  /plans/{planId}/pallets/{palletSeq}/steps/{step}/image:
+    parameters:
+      - { name: planId, in: path, required: true, schema: { type: integer } }
+      - { name: palletSeq, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: step, in: path, required: true, schema: { type: integer, minimum: 1 }, description: 그 장면에서 파레트에 올라간 상자 수 (1 ~ 그 파레트의 상자 수) }
+    put:
+      tags: [plans]
+      summary: 적재안 쌓는 장면 올리기 (언리얼, DT-63)
+      description: |
+        언리얼이 `plan.preview`를 받고 파레트에 상자를 하나 올릴 때마다 찍는 장면(DT-51, 언리얼 파일 `JOB_PLAN_P_S.jpg`).
+        본문은 JPG 파일 그대로(`Content-Type: image/jpeg`), 20MB 이하. 다시 올리면 바꿉니다. 파레트 사진과 같은 폴더(`IMAGES_DIR`)에 저장합니다.
+        마지막 장면(`step` = 상자 수)은 파레트 사진과 같은 모습입니다. 웹은 파레트 사진이 오면 장면을 받으므로 SSE 알림은 보내지 않습니다.
+        적재안에 없는 파레트 번호면 400 `PALLET_NOT_IN_PLAN`, 그 파레트의 상자 수를 벗어나면 400 `STEP_NOT_IN_PALLET`, JPG가 아니면 400 `INVALID_IMAGE`.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              example: { planId: 128, palletSeq: 1, step: 5, boxCount: 12, url: /api/v1/plans/128/pallets/1/steps/5/image }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    get:
+      tags: [plans]
+      summary: 적재안 쌓는 장면 (관제 비교 화면 움짤)
+      description: 웹은 적재안 배치(`/plans/{planId}`)의 파레트별 상자 수로 장면 주소를 만들어 차례로 받습니다. 아직 없으면 404 `IMAGE_NOT_FOUND`.
+      responses:
+        '200':
+          description: JPG
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
   /load-jobs/{loadJobId}/confirm:
     post:
       tags: [confirm]

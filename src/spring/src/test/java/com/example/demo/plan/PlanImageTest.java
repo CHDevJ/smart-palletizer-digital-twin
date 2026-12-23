@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
-/** PUT/GET /plans/{planId}/pallets/{palletSeq}/image into a temporary folder. Destination I1. */
+/** PUT/GET /plans/{planId}/pallets/{palletSeq}/image (and its stacking scenes) into a temporary folder. Destinations I1, I2. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class PlanImageTest {
@@ -108,6 +108,55 @@ class PlanImageTest {
         assertThat(put("/api/v1/boxes/999999/images/reject", png)).hasStatus(404)
                 .bodyJson().extractingPath("$.error.code").isEqualTo("BOX_NOT_FOUND");
         assertThat(put("/api/v1/boxes/" + boxId + "/images/reject", "not a png".getBytes())).hasStatus(400);
+    }
+
+    @Test
+    void unrealUploadsStackingScenesAndTheWebReadsThem() throws Exception {
+        when(algorithmClient.plan(any())).thenAnswer(inv -> PlanFlowTest.fakeResponse(inv.getArgument(0)));
+        Destination i2 = destinationRepository.save(new Destination("I2", "test I2", 10,
+                destinationRepository.findByCode("A").orElseThrow().getPalletType()));
+        long jobId = PlanFlowTest.plannedJob(mvc, loadJobRepository, i2.getId(), "I2", "7602", 3);
+        String plans = mvc.get().uri("/api/v1/load-jobs/{id}/plans", jobId).exchange().getResponse().getContentAsString();
+        long planId = ((Number) JsonPath.read(plans, "$.items[0].planId")).longValue();
+        String scene = "/api/v1/plans/" + planId + "/pallets/1/steps/%d/image";
+        byte[] jpg = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1, 2, 3};
+
+        assertThat(mvc.get().uri(scene.formatted(2)).exchange()).hasStatus(404)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("IMAGE_NOT_FOUND");
+        MvcTestResult uploaded = putJpeg(scene.formatted(2), jpg);
+        assertThat(uploaded).hasStatusOk();
+        assertThat(uploaded).bodyJson().extractingPath("$.step").isEqualTo(2);
+        assertThat(uploaded).bodyJson().extractingPath("$.boxCount").isEqualTo(3);
+        assertThat(uploaded).bodyJson().extractingPath("$.url").isEqualTo(scene.formatted(2));
+        assertThat(dir.resolve("plan-" + planId + "-p1-s2.jpg")).exists();
+
+        MvcTestResult image = mvc.get().uri(scene.formatted(2)).exchange();
+        assertThat(image).hasStatusOk().hasContentType(MediaType.IMAGE_JPEG);
+        assertThat(image.getResponse().getContentAsByteArray()).isEqualTo(jpg);
+        byte[] again = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 9};
+        assertThat(putJpeg(scene.formatted(2), again)).hasStatusOk();
+        assertThat(mvc.get().uri(scene.formatted(2)).exchange().getResponse().getContentAsByteArray()).isEqualTo(again);
+
+        // the 3 boxes are all on pallet 1: scenes 1~3 only
+        assertThat(putJpeg(scene.formatted(3), jpg)).hasStatusOk();
+        assertThat(putJpeg(scene.formatted(4), jpg)).hasStatus(400)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("STEP_NOT_IN_PALLET");
+        assertThat(putJpeg(scene.formatted(0), jpg)).hasStatus(400)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("STEP_NOT_IN_PALLET");
+        assertThat(putJpeg("/api/v1/plans/" + planId + "/pallets/2/steps/1/image", jpg)).hasStatus(400)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("PALLET_NOT_IN_PLAN");
+        assertThat(putJpeg(scene.formatted(1), "not a jpg".getBytes())).hasStatus(400)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("INVALID_IMAGE");
+        assertThat(putJpeg("/api/v1/plans/999999/pallets/1/steps/1/image", jpg)).hasStatus(404)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("PLAN_NOT_FOUND");
+        // a PNG body is not a scene, and the pallet picture still takes PNG only
+        assertThat(mvc.put().uri(scene.formatted(1)).contentType(MediaType.IMAGE_PNG).content(jpg).exchange()).hasStatus(415);
+        assertThat(mvc.put().uri("/api/v1/plans/{id}/pallets/1/image", planId).contentType(MediaType.IMAGE_JPEG)
+                .content(jpg).exchange()).hasStatus(415);
+    }
+
+    private MvcTestResult putJpeg(String url, byte[] body) {
+        return mvc.put().uri(url).contentType(MediaType.IMAGE_JPEG).content(body).exchange();
     }
 
     private MvcTestResult put(long planId, int palletSeq, byte[] body) {

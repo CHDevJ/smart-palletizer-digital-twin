@@ -143,3 +143,11 @@
   - 팔레트 110 × 110 × 150cm(팔레트 포함), 팔레트 자체 높이 15cm 확정 → 적재 높이 135cm. decisions.md #8을 "정해진 것"으로 옮기고, 명세·주석의 "가정", "확정 전" 문구 정리
   - `README.md`의 "높이 미정" 수정
   - 알고리즘 측정을 135cm로 다시 잼. 180cm보다 PCT 이득이 작음(PCT가 뽑힌 비율 volume 16 → 4/20). 원인은 아직 모름
+
+## 2026-12-23
+- Spring 적재안 쌓는 장면 `PUT/GET /plans/{planId}/pallets/{palletSeq}/steps/{step}/image` (Jira DT-63, DT-51. 프론트 프론트 담당 PR #59)
+  - 언리얼은 `plan.preview` 때 상자를 하나 올릴 때마다 장면 JPG(`JOB_PLAN_P_S.jpg`, main 기준 720×720)를 찍는데, 확정 전이라 실행이 없어 DT-63 초안의 `executions/{id}/steps/{seq}` 로는 못 올림 → 적재안 파레트 사진과 같은 모양의 주소로 만듦
+  - `step` = 그 장면에서 파레트에 올라간 상자 수(1 ~ 그 파레트의 상자 수). 벗어나면 400 `STEP_NOT_IN_PALLET`. 본문은 JPG 그대로, 20MB 이하, JPG 시그니처 검사. 파일 `plan-{planId}-p{palletSeq}-s{step}.jpg`(같은 `IMAGES_DIR`)
+  - `PngStore` 에 `saveJpeg` 추가, `get` 은 확장자로 PNG/JPG 를 정함
+  - SSE 알림은 안 보냄(장면이 많고, 웹은 파레트 사진이 온 뒤 상자 수로 주소를 만들어 받음)
+  - 남은 것: 언리얼 `ClipStep` 의 `FinishClip` `UploadUrl` 에 이 주소 넣기(언리얼 담당 님). 용량은 장면 한 장 20~40KB, 상자 300개 × 3안이면 한 번에 약 30MB. 지우는 기능 없음(다른 사진과 같음)
