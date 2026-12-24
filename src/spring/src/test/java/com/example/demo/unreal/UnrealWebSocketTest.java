@@ -776,6 +776,24 @@ class UnrealWebSocketTest {
         assertThat(spawn.at("/data/reason").asString()).isEqualTo("QR_UNREADABLE");
         assertThat(spawn.at("/data/destinationId").isNull()).isTrue();
         assertThat(spawn.at("/data/sizeCm").isNull()).isTrue();
+        assertThat(spawn.at("/data/nominalCm").isNull()).isTrue();
+    }
+
+    /** QR 20x30, measured 34x20: the QR size is sent long side first too, so the two can be drawn over each other. */
+    @Test
+    void sizeMismatchIsSpawnedWithTheQrSizeAlongTheMeasuredOne() throws Exception {
+        MvcTestResult rejected = mvc.post().uri("/api/v1/boxes/measurements").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"trackingNo":"728700000001","destinationCode":"A","nominalCm":{"w":20,"d":30,"h":10},
+                         "measuredCm":{"w":34,"d":20,"h":11},"status":"REJECT","reason":"SIZE_MISMATCH",
+                         "measuredAt":"2026-12-24T10:00:00+09:00"}""").exchange();
+        assertThat(rejected).hasStatus(201);
+        long boxId = ((Number) JsonPath.read(rejected.getResponse().getContentAsString(), "$.boxId")).longValue();
+        JsonNode data = find(m -> type(m, "box.spawn") && m.at("/data/boxId").asLong() == boxId).orElseThrow().at("/data");
+        assertThat(data.at("/sizeCm/x").asDouble()).isEqualTo(34);
+        assertThat(data.at("/nominalCm/x").asDouble()).isEqualTo(30);
+        assertThat(data.at("/nominalCm/y").asDouble()).isEqualTo(20);
+        assertThat(data.at("/nominalCm/z").asDouble()).isEqualTo(10);
     }
 
     /** Sends one Unreal message and returns the ack for it. */

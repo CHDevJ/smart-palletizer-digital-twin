@@ -54,7 +54,17 @@ public class UnrealNotifier {
         publish("box.spawn", new BoxSpawn(box.getId(), box.getTrackingNo(),
                 destination == null ? null : destination.getId(), destination == null ? null : destination.getCode(),
                 box.getMeshCode(), size == null ? null : new Vec3CmDto(size.getW(), size.getD(), size.getH()),
-                box.getStatus(), box.getReason()));
+                nominalAlong(size, box.getNominal()), box.getStatus(), box.getReason()));
+    }
+
+    /** Vision reports the long side first, the QR need not: turned so Unreal can draw one size over the other. */
+    private static Vec3CmDto nominalAlong(SizeCm size, SizeCm nominal) {
+        if (nominal == null) {
+            return null;
+        }
+        boolean turned = (size.getW().compareTo(size.getD()) >= 0) != (nominal.getW().compareTo(nominal.getD()) >= 0);
+        return turned ? new Vec3CmDto(nominal.getD(), nominal.getW(), nominal.getH())
+                : new Vec3CmDto(nominal.getW(), nominal.getD(), nominal.getH());
     }
 
     public void plansReady(LoadJob job, List<Plan> plans) {
