@@ -45,34 +45,54 @@ public record LoadResult(Long loadJobId, Figures planned, Figures actual, List<P
                 pallets);
     }
 
-    private static PalletResult pallet(Execution e) {
+    /** Of the boxes really on one pallet; null when there are none. */
+    public static Double fillRatePct(Execution e) {
+        List<Placement> placed = placed(e);
+        return placed.isEmpty() ? null : fillRatePct(placed, e.getLoadJob().getPalletType());
+    }
+
+    private static double fillRatePct(List<Placement> placed, PalletType pallet) {
+        double volume = placed.stream().mapToDouble(LoadResult::volume).sum();
+        return round(100 * volume / (pallet.getLengthCm().doubleValue() * pallet.getWidthCm().doubleValue()
+                * stackHeight(placed)), 2);
+    }
+
+    private static double stackHeight(List<Placement> placed) {
+        return placed.stream().mapToDouble(p -> p.getPosition().getZ().add(p.getSize().getZ()).doubleValue()).max().orElse(0);
+    }
+
+    private static double volume(Placement p) {
+        return p.getSize().getX().doubleValue() * p.getSize().getY().doubleValue() * p.getSize().getZ().doubleValue();
+    }
+
+    private static List<Placement> placed(Execution e) {
         Set<Integer> placedSeqs = e.getSteps().stream().filter(s -> s.getResult() == StepResult.PLACED)
                 .map(ExecutionStep::getSeq).collect(Collectors.toSet());
-        List<Placement> placed = e.placements().stream().filter(p -> placedSeqs.contains(p.getSeq())).toList();
+        return e.placements().stream().filter(p -> placedSeqs.contains(p.getSeq())).toList();
+    }
+
+    private static PalletResult pallet(Execution e) {
+        List<Placement> placed = placed(e);
         if (placed.isEmpty()) {
             return null;
         }
         PalletType pallet = e.getLoadJob().getPalletType();
         double length = pallet.getLengthCm().doubleValue(), width = pallet.getWidthCm().doubleValue();
-        double height = 0, volume = 0, weight = 0, momentX = 0, momentY = 0, support = 1;
+        double weight = 0, momentX = 0, momentY = 0, support = 1;
         for (Placement p : placed) {
             double x = p.getPosition().getX().doubleValue(), y = p.getPosition().getY().doubleValue();
-            double z = p.getPosition().getZ().doubleValue(), h = p.getSize().getZ().doubleValue();
-            double v = p.getSize().getX().doubleValue() * p.getSize().getY().doubleValue() * h;
-            double kg = weightKg(p.getBox(), v);
-            height = Math.max(height, z + h);
-            volume += v;
+            double kg = weightKg(p.getBox(), volume(p));
             weight += kg;
             momentX += kg * x;
             momentY += kg * y;
-            if (z > 0) {
+            if (p.getPosition().getZ().signum() > 0) {
                 support = Math.min(support, LoadingDispatcher.supportRatio(p, LoadingDispatcher.supporters(p, placed)));
             }
         }
         double offset = weight <= 0 ? 0 : Math.hypot(momentX / weight - length / 2, momentY / weight - width / 2)
                 / (Math.hypot(length, width) / 2);
-        return new PalletResult(e.getPalletId(), round(100 * volume / (length * width * height), 2),
-                (int) Math.round(100 * (0.6 * support + 0.4 * Math.max(0, 1 - 2 * offset))), round(height, 1));
+        return new PalletResult(e.getPalletId(), fillRatePct(placed, pallet),
+                (int) Math.round(100 * (0.6 * support + 0.4 * Math.max(0, 1 - 2 * offset))), round(stackHeight(placed), 1));
     }
 
     /** Unknown weight: 1 kg per 1000 cm³ (decisions.md #19). */
