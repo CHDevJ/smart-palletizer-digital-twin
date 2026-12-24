@@ -119,6 +119,16 @@ class ExecutionApiTest {
         assertThat(result).bodyJson().extractingPath("$.actual.stackHeightCm").isEqualTo(20.0);
         assertThat(result).bodyJson().extractingPath("$.pallets[1].stabilityScore").isEqualTo(100);
 
+        // GET /metrics: the plan's figure, and the loaded one from finished pallets only (DT-86)
+        long destinationId = destinationRepository.findByCode("X2").orElseThrow().getId();
+        assertThat(mvc.get().uri("/api/v1/metrics?destinationId={id}", destinationId).exchange())
+                .bodyJson().extractingPath("$.loading.averageActualFillRatePct").isNull();
+        tx.executeWithoutResult(s -> executionRepository.findByLoadJobIdOrderByPalletSeqAsc(jobId).get(0)
+                .finish(ExecutionStatus.COMPLETED));
+        MvcTestResult metrics = mvc.get().uri("/api/v1/metrics?destinationId={id}", destinationId).exchange();
+        assertThat(metrics).bodyJson().extractingPath("$.loading.averageFillRatePct").isEqualTo(50.0);
+        assertThat(metrics).bodyJson().extractingPath("$.loading.averageActualFillRatePct").isEqualTo(3.31);
+
         long unconfirmed = tx.execute(s -> loadJobRepository.save(new LoadJob(
                 destinationRepository.findByCode("X2").orElseThrow(), LoadJobCreatedBy.MANUAL)).getId());
         assertThat(mvc.get().uri("/api/v1/load-jobs/{id}/result", unconfirmed).exchange()).hasStatus(HttpStatus.CONFLICT)

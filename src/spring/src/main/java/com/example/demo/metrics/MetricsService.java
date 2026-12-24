@@ -10,6 +10,7 @@ import com.example.demo.domain.Plan;
 import com.example.demo.domain.RemeasureReason;
 import com.example.demo.domain.SizeCm;
 import com.example.demo.domain.StepResult;
+import com.example.demo.execution.LoadResult;
 import com.example.demo.repository.BoxRepository;
 import com.example.demo.repository.ExecutionRepository;
 import com.example.demo.repository.LoadJobRepository;
@@ -24,6 +25,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalDouble;
 
 /**
  * Numbers for the 관제 metric cards (DT-40, Confluence 「프론트 화면 구성(초안)」 section 3).
@@ -46,8 +48,10 @@ public class MetricsService {
     public record SizeDiffMetrics(long boxes, Double averageCm, Double maxCm, long overTolerance, double toleranceCm) {
     }
 
+    /** @param averageFillRatePct of the confirmed plans; averageActualFillRatePct of the finished pallets, same formula */
     public record LoadingMetrics(long palletsCompleted, long boxesPlaced, Double averagePalletSec,
-                                 Double averageSecPerBox, Double averageFillRatePct, long plannedPallets) {
+                                 Double averageSecPerBox, Double averageFillRatePct, Double averageActualFillRatePct,
+                                 long plannedPallets) {
     }
 
     public record Metrics(Long destinationId, BoxMetrics boxes, SizeDiffMetrics sizeDiff, LoadingMetrics loading) {
@@ -125,6 +129,9 @@ public class MetricsService {
                 .mapToLong(e -> e.getSteps().stream().filter(s -> s.getResult() == StepResult.PLACED).count()).sum();
         double seconds = completed.stream()
                 .mapToDouble(e -> Duration.between(e.getStartedAt(), e.getCompletedAt()).toMillis() / 1000.0).sum();
+        OptionalDouble actualFill = completed.stream()
+                .filter(e -> e.getLoadJob().getStatus() != LoadJobStatus.CANCELLED) // as for the plans below
+                .map(LoadResult::fillRatePct).filter(Objects::nonNull).mapToDouble(f -> f).average();
         List<Plan> confirmed = jobs.stream()
                 .filter(j -> j.getStatus() != LoadJobStatus.CANCELLED)
                 .map(LoadJob::getConfirmedPlan).filter(Objects::nonNull).toList();
@@ -133,6 +140,7 @@ public class MetricsService {
                 placed == 0 ? null : round(seconds / placed),
                 confirmed.isEmpty() ? null : round(confirmed.stream().mapToDouble(p -> p.getFillRatePct().doubleValue())
                         .average().orElse(0)),
+                actualFill.isPresent() ? round(actualFill.getAsDouble()) : null,
                 confirmed.stream().mapToLong(Plan::getPalletCount).sum());
     }
 
