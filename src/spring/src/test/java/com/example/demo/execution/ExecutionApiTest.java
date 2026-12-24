@@ -76,6 +76,56 @@ class ExecutionApiTest {
         assertThat(mvc.get().uri("/api/v1/executions?status=NOPE").exchange()).hasStatus(HttpStatus.BAD_REQUEST);
     }
 
+    /** Planned on one pallet; one box rests on half of its base, one was rejected, one went to a second pallet. */
+    @Test
+    void resultShowsPlannedAndLoadedFigures() {
+        long jobId = tx.execute(s -> {
+            Destination destination = destinationRepository.save(new Destination("X2", "결과 테스트", 10,
+                    destinationRepository.findByCode("A").orElseThrow().getPalletType()));
+            LoadJob job = loadJobRepository.save(new LoadJob(destination, LoadJobCreatedBy.MANUAL));
+            Plan plan = Plan.builder().loadJob(job).strategy(Strategy.A).placedCount(4).unplacedBoxIds(List.of())
+                    .fillRatePct(bd("50.00")).stabilityScore(80).stackHeightCm(bd("30.0")).palletCount(1).build();
+            Vec3Cm[] spots = {vec("55.0", "55.0", "0.0"), vec("65.0", "55.0", "10.0"), vec("20.0", "20.0", "0.0"),
+                    vec("55.0", "55.0", "0.0")};
+            for (int i = 0; i < 4; i++) {
+                Box box = boxRepository.save(new Box(null, destination, MeasurementStatus.OK, null,
+                        new SizeCm(bd("20.0"), bd("20.0"), bd("10.0")), new SizeCm(bd("20.0"), bd("20.0"), bd("10.0")),
+                        OffsetDateTime.now()));
+                box.assignTo(job);
+                plan.addPlacement(new Placement(i + 1, 1, box, vec("20.0", "20.0", "10.0"), spots[i], 0, 1));
+            }
+            planRepository.save(plan);
+            job.confirm(plan);
+            plan.getPlacements().get(3).carryTo(plan.addPallet());
+            for (int pallet = 1; pallet <= 2; pallet++) {
+                Execution e = new Execution(job, plan, pallet, java.time.LocalDate.now(), 0);
+                e.start("robot-01");
+                for (Placement p : e.placements()) {
+                    e.addStep(ExecutionStep.builder().seq(p.getSeq()).box(p.getBox())
+                            .result(p.getSeq() == 3 ? StepResult.SKIPPED : StepResult.PLACED).build());
+                }
+                executionRepository.save(e);
+            }
+            return job.getId();
+        });
+
+        MvcTestResult result = mvc.get().uri("/api/v1/load-jobs/{id}/result", jobId).exchange();
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.planned.palletCount").isEqualTo(1);
+        assertThat(result).bodyJson().extractingPath("$.planned.fillRatePct").isEqualTo(50.0);
+        assertThat(result).bodyJson().extractingPath("$.actual.palletCount").isEqualTo(2);
+        assertThat(result).bodyJson().extractingPath("$.actual.fillRatePct").isEqualTo(3.31); // 8000 ÷ (110 × 110 × 20)
+        assertThat(result).bodyJson().extractingPath("$.actual.stabilityScore").isEqualTo(65); // 30 for half + 34.9
+        assertThat(result).bodyJson().extractingPath("$.actual.stackHeightCm").isEqualTo(20.0);
+        assertThat(result).bodyJson().extractingPath("$.pallets[1].stabilityScore").isEqualTo(100);
+
+        long unconfirmed = tx.execute(s -> loadJobRepository.save(new LoadJob(
+                destinationRepository.findByCode("X2").orElseThrow(), LoadJobCreatedBy.MANUAL)).getId());
+        assertThat(mvc.get().uri("/api/v1/load-jobs/{id}/result", unconfirmed).exchange()).hasStatus(HttpStatus.CONFLICT)
+                .bodyJson().extractingPath("$.error.code").isEqualTo("RESULT_NOT_READY");
+        assertThat(mvc.get().uri("/api/v1/load-jobs/{id}/result", 999999).exchange()).hasStatus(HttpStatus.NOT_FOUND);
+    }
+
     /** Plan with n boxes; if started, the first box is placed and the second failed. */
     private long createExecution(long destinationId, int n, boolean started) {
         Destination destination = destinationRepository.findById(destinationId).orElseThrow();
