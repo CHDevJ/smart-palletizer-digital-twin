@@ -693,6 +693,28 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ---------- 6. SSE ----------
+  /load-jobs/{loadJobId}/result:
+    get:
+      tags: [executions]
+      summary: 계획값과 실제로 쌓은 값 (결과 화면)
+      description: |
+        확정한 적재안의 값(`planned`)과 실제로 놓은 상자의 값(`actual`)을 같은 계산식으로 돌려줍니다. 알고리즘을 부르지 않아 바로 응답합니다.
+        - `planned.palletCount`는 처음 계획한 파레트 수, `actual.palletCount`는 상자가 하나라도 놓인 파레트 수
+        - `actual`은 잰 크기와 마지막 배치 자리로 계산: 적재율은 파레트별 평균, 안정성은 가장 낮은 파레트, 높이는 가장 높은 파레트
+        - 아직 놓은 상자가 없으면 `actual`은 null. 확정 전이면 409 `RESULT_NOT_READY`
+      parameters:
+        - $ref: '#/components/parameters/LoadJobIdPath'
+      responses:
+        '200':
+          description: 계획값과 실제값
+          content:
+            application/json:
+              example:
+                loadJobId: 42
+                planned: { palletCount: 2, fillRatePct: 82.02, stabilityScore: 71, stackHeightCm: 135.0 }
+                actual: { palletCount: 3, fillRatePct: 60.1, stabilityScore: 70, stackHeightCm: 135.0 }
+                pallets: [ { palletId: PLT-20261215-C-01, fillRatePct: 85.2, stabilityScore: 70, stackHeightCm: 135.0 } ]
+        '404': { $ref: '#/components/responses/NotFound' }
   /load-jobs/{loadJobId}/comparison:
     get:
       tags: [stream]

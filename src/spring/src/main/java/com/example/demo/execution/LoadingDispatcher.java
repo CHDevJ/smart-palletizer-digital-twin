@@ -285,7 +285,7 @@ public class LoadingDispatcher {
         return status == BoxStatus.REJECTED || status == BoxStatus.FAILED;
     }
 
-    private static double supportRatio(Placement p, List<Placement> below) {
+    static double supportRatio(Placement p, List<Placement> below) {
         double area = below.stream().mapToDouble(q -> overlapLength(p, q, true) * overlapLength(p, q, false)).sum();
         return area / (p.getSize().getX().doubleValue() * p.getSize().getY().doubleValue());
     }
