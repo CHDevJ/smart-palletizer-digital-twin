@@ -26,8 +26,10 @@ public final class UnrealDtos {
 
     // ----- backend -> Unreal -----
 
+    /** @param nominalCm QR size, long side on the same axis as sizeCm; null when the QR could not be read (DT-87) */
     public record BoxSpawn(Long boxId, String trackingNo, Long destinationId, String destinationCode,
-                           String meshCode, Vec3CmDto sizeCm, BoxStatus status, RemeasureReason reason) {
+                           String meshCode, Vec3CmDto sizeCm, Vec3CmDto nominalCm, BoxStatus status,
+                           RemeasureReason reason) {
     }
 
     public record PlanPreview(Long loadJobId, Long destinationId, List<PreviewCell> cells) {

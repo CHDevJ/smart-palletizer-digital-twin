@@ -158,3 +158,4 @@
   - 받침은 적재 중 판정과 같이 1cm 이하 틈을 닿은 것으로 봄. 위치는 언리얼 보고값이 아니라 서버가 지시한 자리
   - 결과 화면이 마지막 파레트의 상자 수만 보여 주던 문제도 고침
 - Spring `GET /metrics`에 `averageActualFillRatePct` 추가 (Jira DT-86, 관제 화면용): 적재를 마친 파레트의 실제 평균 적재율. 쌓는 중인 파레트는 넣지 않음. 기존 `averageFillRatePct`(계획값)는 그대로
+- Spring `box.spawn`에 QR 크기 `nominalCm` 추가 (Jira DT-87, 언리얼 언리얼 담당 님 요청): 크기가 달라 불량이 된 상자 사진에 두 크기를 겹쳐 그리는 용도. 긴 변을 `sizeCm`과 같은 축에 맞춤
