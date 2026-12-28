@@ -1,68 +1,252 @@
-# 팔레트 적재 DT - 백엔드
+# 파레트 적재 최적화 시스템: 백엔드와 적재 알고리즘 서버
 
-럭키블록 팀 / 담당: 백엔드·DB·적재 알고리즘 (최혁)
-역할: 비전이 보낸 상자 측정값과 QR 정보를 저장하고, 적재 알고리즘으로 적재안 3개를 만들어 웹(비교·확정)과 언리얼(실행)에 전달한다.
+> 내일 나갈 상자를 미리 받아 적재안 3개를 계산하고, 당일에는 실제로 잰 크기에 맞춰 로봇에게 한 상자씩 지시하는 디지털트윈 프로젝트
+>
+> **담당**: 백엔드(Spring Boot)와 적재 알고리즘 서버(FastAPI)
 
-## 서버 구성
-| 서버 | 기술 | 맡는 일 | 명세 |
-|---|---|---|---|
-| 백엔드 | Spring | REST API 20개, 웹 SSE, 언리얼 WebSocket, DB | `openapi.yaml`, `docs/websocket-unreal.md` |
-| 알고리즘 | Python FastAPI | 적재안 계산만 (`POST /plan`, `GET /health`). DB 접근 없음, 상태 없음 | `openapi-algorithm.yaml` |
+![Java](https://img.shields.io/badge/Java-17-007396?logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F?logo=springboot&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![Python](https://img.shields.io/badge/Python-FastAPI-009688?logo=fastapi&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-CPU-EE4C2C?logo=pytorch&logoColor=white)
 
-비전·웹·언리얼은 Spring만 부른다. 알고리즘 서버는 Spring만 부른다.
+![도착지별 4개 라인에 상자를 쌓는 디지털트윈 화면](docs/images/demo.gif)
 
-## 폴더 구조
-| 경로 | 내용 |
+## 목차
+
+1. [프로젝트 개요](#1-프로젝트-개요)
+2. [구조](#2-구조)
+3. [담당 기능](#3-담당-기능)
+4. [적재 알고리즘](#4-적재-알고리즘)
+5. [문제 해결](#5-문제-해결)
+6. [테스트와 실행 방법](#6-테스트와-실행-방법)
+7. [한계](#7-한계)
+
+---
+
+## 1. 프로젝트 개요
+
+| 항목 | 내용 |
 |---|---|
-| `openapi.yaml` | Spring 공개 API 명세 (OpenAPI 3.0, REST + SSE). 팀 공유용 정본 |
-| `openapi-algorithm.yaml` | 알고리즘 서버 내부 API 명세 (Spring → FastAPI) |
-| `docs/websocket-unreal.md` | 언리얼 ↔ 백엔드 WebSocket 메시지 형식 |
-| `docs/decisions.md` | 팀과 정해야 할 것, 정해진 것 기록 |
-| `docs/worklog.md` | 날짜별 작업 기록 |
-| `schemas/` | JSON 스키마 (작성 예정. 지금은 두 OpenAPI 파일의 components가 정본) |
-| `examples/` | 요청/응답 예시 JSON |
-| `src/` | 서버 코드 (Spring 예정) |
-| `src/algorithm/` | 알고리즘 서버 (FastAPI). PCT 사전학습 모델 + 순서 탐색, 휴리스틱 대체. 실행 방법은 그 폴더 README |
-| `third_party/` | 외부 알고리즘 저장소 (git 서브모듈, 아래 참고) |
+| 과정 | 현대오토에버 모빌리티 SW 스쿨 4기(스마트팩토리) 팀 프로젝트 |
+| 기간 | 2026-12-10 ~ 2026-12-24 |
+| 팀 | 5명 |
+| 내 역할 | 백엔드, 적재 알고리즘 서버 |
+| 기여 | 머지된 PR **46건** (팀 전체 66건), 커밋 **59건** (머지 커밋 제외, 팀 전체 156건) |
 
-## 외부 알고리즘 (third_party)
-코드를 복사하지 않고 git 서브모듈로 원본 저장소의 특정 커밋을 가리킨다.
+**팀 역할**
 
-| 경로 | 원본 | 라이선스 | 용도 |
-|---|---|---|---|
-| `third_party/Online-3D-BPP-PCT` | [alexfrom0815/Online-3D-BPP-PCT](https://github.com/alexfrom0815/Online-3D-BPP-PCT) | MIT | PCT 공식 구현 |
-| `third_party/RoboBPP` | [zhoufeng9/RoboBPP](https://github.com/zhoufeng9/RoboBPP) | 라이선스 파일 없음 (팀 과제·시연 용도로만 사용) | PCT/PCT-full + 산업 데이터 사전학습 모델 (`test/model/pct/`) |
+| 파트 | 하는 일 | 이 저장소 |
+|---|---|---|
+| **백엔드·적재 알고리즘 (본인)** | API, DB, 실시간 통신, 적재안 계산 | 포함 |
+| 비전 | 웹캠 2대로 상자 크기 측정, QR 인식, 불량 판정 | 없음 |
+| 언리얼 | 3D 공장, 로봇 동작, 영상 송출 | 없음 |
+| 프론트엔드 | 관제 화면 (React), QR 라벨 생성기 | 없음 |
 
-서브모듈은 일반 `git clone`으로는 내용이 받아지지 않는다. 알고리즘이 필요한 사람만 따로 받는다 (RoboBPP는 약 1.2GB).
-```bash
-# Windows는 RoboBPP 경로가 길어서 먼저 한 번 설정
-git config --global core.longpaths true
+팀 저장소는 비공개라, 맡은 백엔드 폴더를 커밋 기록과 함께 옮겼다. 이 안에서 API 명세 첫 초안과 적재 장면 사진 API(`PlanStepImageController`)는 프론트엔드 담당 팀원이 만들었다. 화면과 영상은 팀이 함께 만든 결과물이다.
 
-# 저장소 루트에서
-git submodule update --init third_party/Online-3D-BPP-PCT   # 공식 PCT만
-git submodule update --init third_party/RoboBPP             # RoboBPP까지
+**결과** (상자 300개, 가상 데이터 시뮬레이션. 작업 32개 × 2회 평균)
+
+| | 오는 순서대로 쌓기 | 미리 계획하고 쌓기 |
+|---|---|---|
+| 파레트 수 | 13.0장 | **9.1장** |
+| 적재율 | 42.5% | **61.1%** |
+| 안정성 점수 | 65.1점 | **74.1점** |
+
+---
+
+## 2. 구조
+
+```mermaid
+flowchart LR
+    CSV["출하 계획서<br/>크기·무게·도착지"] --> API
+    VIS["비전<br/>실측 크기·판정"] -- "REST" --> API
+
+    subgraph BE["이 저장소"]
+        API["Spring Boot<br/>API·상태 관리·적재 지시"]
+        ALG["FastAPI<br/>적재안 계산"]
+        API -- "POST /plan" --> ALG
+    end
+
+    API <--> DB[("PostgreSQL")]
+    API <-- "WebSocket<br/>로봇 지시·결과" --> UE["언리얼 디지털트윈"]
+    API -- "REST + SSE<br/>진행 상황" --> WEB["관제 화면"]
+
+    classDef mine fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    class API,ALG mine
 ```
-두 저장소 모두 Python 3.7 + PyTorch 1.10 + gym 0.13을 권장한다.
 
-## 데이터 흐름
-1. 백엔드 담당이 QR 정보(운송장번호, 도착지 A~D, 규격 크기, 무게, 취급 주의, 내용물)를 `POST /shipments`로 미리 등록
-2. 비전이 QR에서 운송장번호를 읽고 크기를 재서(위 카메라 가로·세로, 옆 카메라 높이) `POST /boxes/measurements`로 측정값 등록 (판정 OK·REMEASURE는 비전이 함)
-3. Spring이 `OK` 상자를 도착지 버퍼에 넣고, 10개가 차면 적재 작업을 만들고 알고리즘 서버 `POST /plan` 호출
-4. 적재안 3개(A 적재량 최대, B 균형, C 안정성 최대)를 저장하고 웹에 SSE `plan.generated`, 언리얼에 WebSocket `plan.preview`
-5. 웹이 `POST /load-jobs/{id}/confirm`으로 하나를 확정하면 언리얼에 WebSocket `execution.assign`
-6. 언리얼이 상자마다 `step.result`로 보고하고, Spring이 저장한 뒤 SSE로 웹에 알림
+1. **전날:** 출하 계획을 등록하면 도착지 A~D마다 적재안 3개(적재 우선·균형·안정 우선)를 계산하고, 관리자가 하나를 고른다.
+2. **당일:** 비전이 상자를 재서 보내면, 서버는 아래 상자가 모두 놓인 상자를 골라 로봇에게 하나씩 지시한다.
+3. **예외:** 불량이나 크기 차이로 받침이 없어진 상자만 새 자리를 다시 계산한다.
 
-## 약속 (초안)
-- 길이 단위는 cm(소수 첫째 자리), 무게는 kg. 무게 센서는 없고 QR 정보의 무게를 쓴다.
-- 공개 API는 camelCase, 알고리즘 서버 내부 API와 DB 컬럼은 snake_case.
-- 좌표는 팔레트 왼쪽 앞 아래 모서리가 원점 (x: 가로, y: 세로, z: 높이). 공개 API의 `positionCm`은 상자 바닥 중심, 알고리즘 서버의 `x, y, z`는 상자 왼쪽 앞 아래 모서리다. 변환은 Spring이 한다.
-- 회전은 수평만 (`yawDeg` 0·90, 알고리즘 `rot` 0·1).
-- 도착지는 `A`~`D` 4곳 (인천 기준). 테이블로 관리한다.
-- 팔레트는 110×110×150cm(높이는 팔레트 포함). 팔레트 자체 높이 15cm를 빼면 적재 높이 한계는 135cm(decisions.md #8). 박스 5종 크기는 미정.
-- 모든 시각은 ISO 8601, KST.
+계획한 좌표와 실제로 놓은 결과를 따로 저장해, 상자마다 위치 차이를 볼 수 있다.
 
-## 다음 할 일
-1. 측정 등록 형식(`openapi.yaml`의 `MeasurementCreate`)을 비전 담당에게 전달
-2. WebSocket 메시지(`docs/websocket-unreal.md`)를 언리얼 담당과 확인
-3. `docs/decisions.md`의 미정 항목 결정
-4. Spring 뼈대 + 알고리즘 서버 더미 응답 (언리얼 담당이 먼저 붙여볼 수 있게)
+![핵심 테이블 ERD](docs/images/erd.png)
+
+---
+
+## 3. 담당 기능
+
+REST 엔드포인트 36개 중 34개를 구현했다. 나머지 2개는 위에 적은 장면 사진 API다. 전체 목록은 [openapi.yaml](openapi.yaml)에 있다.
+
+| 영역 | 내용 |
+|---|---|
+| 출하·상자 | 출하 등록(오류를 한 번에 모아 응답), 측정값 수신, 재측정·불량 처리, 측정 이력 |
+| 적재안 | 알고리즘 서버 호출, 적재안 3개 저장·조회, 확정·취소 (적재 작업 행을 잠가 동시 요청을 하나씩 처리) |
+| 적재 실행 | 다음 상자 선택, 재계산, 자리가 없는 상자를 다음 파레트로 넘기기, 파레트 교체 |
+| 언리얼 연동 | WebSocket 메시지 설계와 구현, 재연결하면 진행 중이던 지시 다시 보내기 ([메시지 형식](docs/websocket-unreal.md)) |
+| 관제 화면 연동 | SSE 실시간 알림, 이벤트 기록, 지표, 일시정지·배속 제어, 계획과 실제 비교 |
+
+| 적재안 비교 | 적재 결과 |
+|---|---|
+| ![적재안 3개 비교 화면](docs/images/plan-compare.jpg) | ![적재 결과 화면](docs/images/result.jpg) |
+
+---
+
+## 4. 적재 알고리즘
+
+모델을 직접 학습시키지 않고, **공개된 사전학습 강화학습 모델 PCT**(Packing Configuration Tree, [Zhao 외, ICLR 2022](https://github.com/alexfrom0815/Online-3D-BPP-PCT))를 적용했다. 모델 파일은 [RoboBPP](https://github.com/zhoufeng9/RoboBPP)가 공개한 `PCT-occupancy.pt`다. 그 앞뒤로 상자 순서 탐색, 휴리스틱, 후보 선택을 붙였다.
+
+```mermaid
+flowchart LR
+    B["상자 목록"] --> P["PCT<br/>상자 순서 32가지"]
+    B --> H["휴리스틱<br/>규칙 3가지"]
+    P --> C["후보 최대 35개"]
+    H --> C
+    C --> S["안별 점수로 선택"]
+    S --> R["A 적재 우선<br/>B 균형<br/>C 안정 우선"]
+```
+
+- **순서 탐색:** PCT는 들어온 순서대로 한 상자씩 놓는 모델이라 순서에 따라 결과가 달라진다. 상자 목록을 전날 이미 알고 있으므로 순서를 바꿔 가며 32번 쌓아 본다. 순서 탐색 없이 한 번만 돌리면 적재율이 0.49로 휴리스틱(0.61)보다 낮았고, 순서 50개를 시험하면 0.63이었다.
+- **받침 검사:** PCT는 모서리만 걸치거나 떠 있는 자리도 약 6% 골랐다. 받침이 바닥 면적의 60%보다 작은 자리는 모델에 넘기기 전에 뺀다.
+- **휴리스틱:** 안마다 상자 순서, 최소 받침 비율, 자리 고르는 기준을 다르게 정했다. PCT 모델을 못 불러와도 이것만으로 응답한다.
+
+| 안 | 점수 |
+|---|---|
+| A 적재 우선 | 적재율 − 0.001 × 높이 |
+| B 균형 | 적재율 + 0.5 × 받침 − 0.5 × 쏠림 |
+| C 안정 우선 | 0.5 × 적재율 + 받침 − 쏠림 |
+
+측정 조건과 전체 결과는 [알고리즘 서버 README](src/algorithm/README.md)에 있다.
+
+---
+
+## 5. 문제 해결
+
+| # | 문제 | 해결 | 결과 |
+|---|---|---|---|
+| 5.1 | 결과 비교 계산이 DB 연결 10개를 모두 잡음 | 계산 중에는 연결을 잡지 않고, 같은 계산은 함께 기다리게 함 | 계산 1번, 잡고 있는 연결 0개 (테스트) |
+| 5.2 | 측정 응답이 재계산을 기다리다 시간 초과 | 재계산을 커밋 뒤 백그라운드로 옮김 | 최대 12초 대기 → 가장 긴 응답 **0.10초** |
+| 5.3 | 자리 다시 찾기가 한 번에 최대 7초 | 반복문을 numpy 배열 계산으로 바꿈 | 가장 긴 재계산 **0.09초** |
+| 5.4 | 적재안 A·B·C가 똑같이 나옴 | 점수 손해 0.05 안에서 서로 다른 안을 고름 | 세 안이 모두 다른 경우 20세트 중 **8 → 16세트** |
+| 5.5 | 상자 하나가 빠지면 위 상자가 받침을 잃음 | 받침을 잃은 상자만 다시 계산 | 나머지 상자는 계획한 자리 유지 |
+
+5.2와 5.3의 결과는 최종 발표 자료의 측정값이다 (재계산 109번, 중앙값 0.02초).
+
+### 5.1 결과 비교 계산이 DB 연결을 모두 잡던 문제
+
+**문제**: 적재가 끝난 직후 결과 화면을 열면 5분 넘게 걸렸고, 그동안 DB 연결 10개가 바닥났다.
+
+**원인**
+- 적재가 끝나면 서버가 비교 결과를 미리 계산하는데, 그 사이 화면이 조회하면 같은 계산을 하나 더 시작했다.
+- 비교는 알고리즘 서버의 응답을 몇 분씩 기다린다. 이 시간 내내 요청마다 DB 연결을 하나씩 잡고 있었다.
+
+**해결**
+- DB에서 읽는 부분만 짧은 트랜잭션으로 묶고, 알고리즘 호출은 트랜잭션 밖으로 뺐다.
+- `open-in-view`를 꺼서 응답이 끝날 때가 아니라 트랜잭션이 끝날 때 연결을 돌려준다.
+- 같은 계산이 진행 중이면 새로 시작하지 않고 그 결과를 함께 기다린다.
+
+```java
+// ComparisonService.compare (줄임)
+Input in = tx.execute(status -> read(loadJobId));               // 여기서만 DB 연결을 쓴다
+CompletableFuture<Comparison> mine = new CompletableFuture<>();
+CompletableFuture<Comparison> first = running.putIfAbsent(in.measured(), mine);
+if (first != null) {
+    return keep(in, await(first));                              // 이미 계산 중이면 함께 기다린다
+}
+```
+
+**검증**: `ComparisonTest`에서 계산을 일부러 멈춰 두고 요청을 더 보내, 계산이 한 번만 실행되고 그동안 잡고 있는 DB 연결이 없는지 확인한다.
+
+### 5.2 측정 응답이 재계산을 기다리던 문제
+
+**문제**: 측정값을 보내는 쪽의 제한 시간은 10초인데 응답이 그보다 늦게 왔다.
+
+**원인**: 측정값 저장, 다음 상자 지시, 재계산(최대 12초)을 한 요청 안에서 모두 끝낸 뒤 응답했다.
+
+**해결**: 측정값을 저장하면 이벤트만 발행하고 바로 응답한다. 적재 진행은 커밋된 뒤 별도 스레드에서 새 트랜잭션으로 처리한다. 커밋 전에 시작하면 방금 저장한 측정값을 못 볼 수 있어 `AFTER_COMMIT`을 썼다.
+
+```java
+// BoxUpdateListener (줄임)
+@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+public void onBoxUpdated(BoxUpdatedEvent event) {
+    executor.execute(() -> dispatcher.moveOn(event.loadJobId()));   // REQUIRES_NEW + 적재 작업 행 잠금
+}
+```
+
+### 5.3 재계산 자리 찾기 속도
+
+**문제**: 새 자리를 찾는 계산이 한 번에 최대 7초 걸렸다.
+
+**원인**: 실측 크기는 상자마다 조금씩 달라 확인할 자리가 수십만 곳으로 늘었고, 이를 파이썬 반복문으로 하나씩 확인했다.
+
+**해결**: 모든 후보 자리의 겹침, 높이, 받침 비율을 numpy 배열로 한꺼번에 계산한다. 결과는 하나씩 확인하던 방식과 같고, `test_best_position.py`가 이를 확인한다.
+
+### 5.4 적재안 3개가 똑같이 나오던 문제
+
+**문제**: 상자 10개짜리 20세트 중 12세트에서 두 안 이상이 같아, 사용자가 고를 것이 없었다.
+
+**원인**: 세 안이 같은 후보에서 1등을 고르기 때문에, 한 후보가 모든 기준에서 1등이면 결과가 같아진다. 상자가 많은 작업에서는 "놓은 상자 수"를 점수보다 먼저 비교하는 규칙 때문에 늘 같은 후보가 뽑혔다.
+
+**해결**
+- 1등과 점수 차이가 0.05 이하인 후보 중에서 서로 다른 안이 가장 많은 조합을 고른다.
+- 놓은 상자 수 비교를 뺐다. 못 놓은 상자는 서버가 다음 파레트로 보내므로 이 비교가 필요 없었다.
+
+### 5.5 받침을 잃은 상자만 다시 계산
+
+**문제**: 불량이나 로봇 실패로 상자가 빠지거나 실측이 규격과 1cm 넘게 다르면, 계획대로 쌓을 수 없는 상자가 생긴다. 전체를 다시 계산하면 이미 쌓은 상자와 맞지 않는다.
+
+**해결**
+1. 빠진 상자를 받침에서 제외하고, 받침이 60% 미만으로 줄어든 상자를 찾는다.
+2. 나머지 상자는 고정한 채 그 상자들만 알고리즘 서버에 새 자리를 묻는다.
+3. 원래 파레트에 자리가 없으면 다음 파레트, 그래도 없으면 새 파레트에 놓는다.
+
+![받침을 잃은 상자만 다시 계산하는 과정](docs/images/replan.png)
+
+---
+
+## 6. 테스트와 실행 방법
+
+- **Spring** 테스트 44개: H2(PostgreSQL 모드)로 돌아 로컬 DB가 필요 없다.
+- **알고리즘 서버** 테스트 59개: PCT 모델이나 PyTorch가 없으면 PCT 관련 7개는 건너뛴다.
+
+```bash
+# 1. 알고리즘 서버 (휴리스틱만, PyTorch 없이 실행)
+cd src/algorithm
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+pytest -q
+ALGO_PLANNER=heuristic uvicorn app.main:app --port 8000
+
+# 2. Spring 서버 (Java 17, PostgreSQL)
+cd src/spring
+sh gradlew test
+DB_URL=jdbc:postgresql://localhost:5432/demo DB_USERNAME=postgres DB_PASSWORD=... sh gradlew bootRun
+```
+
+PCT까지 쓰려면 서브모듈(약 1.2GB)과 PyTorch가 필요하다. 방법은 [알고리즘 서버 README](src/algorithm/README.md)에 있다.
+
+**외부 코드**: `src/algorithm/app/pct/`는 공식 PCT 구현(MIT)을 가져와 고친 것이다([라이선스](src/algorithm/app/pct/LICENSE_PCT)). RoboBPP는 라이선스 파일이 없어 코드와 모델을 복사하지 않고 원본 저장소를 서브모듈로 연결만 했다.
+
+**개발 방식**: Claude Code와 함께 개발했다. Jira 이슈 단위로 브랜치를 나누고 PR로 합쳤다. 결정한 내용과 이유는 [결정 기록](docs/decisions.md)과 [작업 기록](docs/worklog.md)에 남겼다.
+
+---
+
+## 7. 한계
+
+- 파레트 수와 적재율 결과는 가상 데이터 시뮬레이션이다. 실제 물류센터 데이터로는 확인하지 못했다.
+- 불량이 늘수록 미리 계획한 효과가 줄어든다. 불량률 0%에서 18.6%p이던 적재율 차이가 30%에서는 1.3%p였다.
+- 재계산에는 휴리스틱만 쓴다. PCT 모델은 이미 쌓인 상자가 있는 상태에서 시작할 수 없다.
+- 재계산은 적재 작업 행을 잠근 트랜잭션 안에서 알고리즘 서버를 부른다. 계산이 다시 느려지면 밖으로 빼야 한다.
+- 안별 점수의 가중치는 실험으로 고른 임시값이다.
